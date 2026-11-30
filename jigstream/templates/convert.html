@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block body %}
+<style>
+.cv{display:grid;gap:14px;max-width:720px}
+.cv label.f{display:grid;gap:6px;font-weight:600}
+.cv label.f small,.cv .muted{font-weight:400}
+.cv input[type=text]{margin:0;max-width:340px}
+.cv input[type=file]{margin:0;max-width:100%}
+.cv .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+</style>
+<h2 style="margin:6px 0">Valor → Polar</h2>
+<p class="muted">Turns a Valor Target session export into a Polar AIO accounts file, so your signed-in Target accounts move over without logging in again.
+The file is converted on this Mac and handed straight back to you; BotTrack doesn't keep it.</p>
+<form class="panel cv" method="post" action="/convert" enctype="multipart/form-data">
+  <label class="f">Valor session file
+    <input type="file" name="valor" accept=".json,application/json" required>
+    <small class="muted">The JSON you exported from Valor's Target sessions.</small></label>
+  <label class="f">Account group name
+    <input type="text" name="group" value="{{default_group}}" maxlength="80">
+    <small class="muted">The group the accounts land in on Polar.</small></label>
+  <label class="row"><input type="checkbox" name="core"> Keep core sign-in cookies only
+    <small class="muted">({{ core|join(", ") }})</small></label>
+  <label class="f">Reuse account IDs from a Polar export <small class="muted">(optional)</small>
+    <input type="file" name="ref" accept=".json,application/json">
+    <small class="muted">Pick an earlier Polar accounts export and accounts with the same email keep their Polar ID, so importing updates them instead of adding copies.</small></label>
+  <div class="row"><button type="submit">Convert and download</button></div>
+</form>
+<p class="muted small">The download holds passwords and sign-in cookies. Import it into Polar, then delete it.</p>
+{% endblock %}
