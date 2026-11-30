@@ -19,6 +19,7 @@ from pathlib import Path
 
 from flask import Response, flash, jsonify, redirect, render_template, request, url_for
 
+from . import download_type
 from . import db, engines, finetune, training, updater
 from .config import Config, save_env
 from .llm import LLMClient, LLMError
@@ -427,7 +428,7 @@ def register(app, db_path=None):
         rows = chat_messages(t, [(e["input"], e["output"]) for e in reversed(examples(c, task_id))])
         body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
         name = "".join(ch if ch.isalnum() else "-" for ch in t["name"].lower()).strip("-") or "task"
-        return Response(body, mimetype="application/x-ndjson",
+        return Response(body, mimetype=download_type("application/x-ndjson"),
                         headers={"Content-Disposition": f"attachment; filename={name}-examples.jsonl"})
 
     @app.post("/training/tasks/<int:task_id>/run")
@@ -454,7 +455,7 @@ def register(app, db_path=None):
     def run_download():
         if not run_state["csv"]:
             return redirect(request.referrer or url_for("training_page"))
-        return Response(run_state["csv"], mimetype="text/csv",
+        return Response(run_state["csv"], mimetype=download_type("text/csv"),
                         headers={"Content-Disposition": f"attachment; filename=\"{run_state['name']}\""})
 
     @app.post("/training/tasks/<int:task_id>/adapter")

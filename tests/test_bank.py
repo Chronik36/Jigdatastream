@@ -237,7 +237,7 @@ def test_export_csv_lists_every_transaction_with_its_match(tmp_path):
     bank.import_file(c, "bank.csv", BANK.encode(), "Test Checking 9999")
     client = app.test_client()
     r = client.get("/bank/export.csv")
-    assert r.status_code == 200 and r.mimetype == "text/csv"
+    assert r.status_code == 200 and r.mimetype == "application/octet-stream"  # saved, not shown, in the Mac window
     assert "attachment" in r.headers["Content-Disposition"]
     rows = list(_csv.DictReader(io.StringIO(r.get_data(as_text=True).lstrip("﻿"))))
     assert len(rows) == c.execute("SELECT COUNT(*) FROM bank_transactions").fetchone()[0]

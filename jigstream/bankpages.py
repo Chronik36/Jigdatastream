@@ -7,6 +7,7 @@ from datetime import date
 
 from flask import Blueprint, Response, flash, jsonify, redirect, render_template, request, url_for
 
+from . import download_type
 from . import bank, db, plaid
 from .extract import EXPENSE_CATEGORIES
 
@@ -92,7 +93,7 @@ def bank_export():
     if show != "all":
         name += "-" + show
     logger.info("bank transactions exported to CSV (%s, %s rows)", show, text.count("\n") - 1)
-    return Response("\ufeff" + text, mimetype="text/csv", headers={  # the BOM makes Excel read it as UTF-8
+    return Response("\ufeff" + text, mimetype=download_type("text/csv"), headers={  # the BOM makes Excel read it as UTF-8
         "Content-Disposition": f'attachment; filename="{name}-{date.today().isoformat()}.csv"'})
 
 

@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from flask import Flask, Response, flash, jsonify, redirect, render_template, request, url_for
 
+from . import download_type
 from . import address as A
 from . import accountkeys, addresscheck, filevault, backup, bases, dropdays, devmail, jigexpr, ordersheet, peersync, pricecheck, proxylogin, proxysessions, storeaccounts, browsers, undo
 from . import (analysis, bankpages, cardcheck, cardlocks, browsertrack, carriers, db, discord, drop, lookup, emailbook, engines, expensepages, export,
@@ -531,7 +532,7 @@ def create_app(db_path=None):
 
     @app.get("/training/export")
     def training_export():
-        return Response(training.export_jsonl(Store(con())), mimetype="application/x-ndjson",
+        return Response(training.export_jsonl(Store(con())), mimetype=download_type("application/x-ndjson"),
                         headers={"Content-Disposition": "attachment; filename=order-tracker-training.jsonl"})
 
     @app.post("/training/<int:example_id>/delete")
@@ -830,7 +831,7 @@ def create_app(db_path=None):
         text = "\n".join(emailbook.addresses(con(), group, request.args.get("unused") == "1"))
         if request.args.get("download") == "0":
             return Response(text, mimetype="text/plain")
-        return Response(text + "\n", mimetype="text/plain", headers={
+        return Response(text + "\n", mimetype=download_type("text/plain"), headers={
             "Content-Disposition": f'attachment; filename="{export.slug(group or "emails")}.txt"'})
 
     @app.post("/profiles/addresses")
@@ -854,7 +855,7 @@ def create_app(db_path=None):
         cards.update(export.cards_from(texts))
         ext, text = export.export(rows, fmt, template, cards)
         logger.info("exported %d profiles for %s (%d card files used)", len(rows), bot or "generic", len(texts))
-        return Response(text, mimetype="text/csv" if ext == "csv" else "application/json",
+        return Response(text, mimetype=download_type("text/csv" if ext == "csv" else "application/json"),
                         headers={"Content-Disposition": f"attachment; filename={export.slug(bot or 'generic')}-profiles.{ext}"})
 
     @app.post("/upload/<kind>")
