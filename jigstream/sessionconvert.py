@@ -16,9 +16,9 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from flask import Blueprint, flash, redirect, render_template, request, Response
+from flask import Blueprint, flash, redirect, render_template, request
 
-from . import download_type
+from . import downloads
 
 logger = logging.getLogger("jigstream.sessionconvert")
 bp = Blueprint("sessionconvert", __name__)
@@ -153,8 +153,7 @@ def convert():
         return redirect("/convert")
     logger.info("converted %d Valor account(s) to Polar", n)  # the count only, never the accounts
     name = re.sub(r"[^\w.-]+", "-", group).strip("-") or "accounts"
-    return Response(text, mimetype=download_type("application/json"), headers={
-        "Content-Disposition": f'attachment; filename="polar-{name}-{n}-accounts.json"', "Cache-Control": "no-store"})
+    return downloads.hold(text, f"polar-{name}-{n}-accounts.json", "application/json")
 
 
 def main(argv=None):

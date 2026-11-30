@@ -10,6 +10,7 @@ from flask import Flask, Response, flash, jsonify, redirect, render_template, re
 
 from . import download_type
 from . import address as A
+from . import downloads
 from . import accountkeys, addresscheck, filevault, backup, bases, dropdays, devmail, jigexpr, ordersheet, peersync, pricecheck, proxylogin, proxysessions, storeaccounts, browsers, undo
 from . import (analysis, bankpages, cardcheck, cardlocks, browsertrack, carriers, db, discord, drop, lookup, emailbook, engines, expensepages, export,
                inbox, keywords, logs, manual, mobile, overview, parsers, products, profilebook, profilematch, profiles, recurring,
@@ -83,6 +84,7 @@ def create_app(db_path=None):
     app.register_blueprint(storage.bp)
     app.register_blueprint(packs.bp)
     app.register_blueprint(sessionconvert.bp)
+    app.register_blueprint(downloads.bp)
 
     @app.context_processor
     def nav_flags():
@@ -855,8 +857,8 @@ def create_app(db_path=None):
         cards.update(export.cards_from(texts))
         ext, text = export.export(rows, fmt, template, cards)
         logger.info("exported %d profiles for %s (%d card files used)", len(rows), bot or "generic", len(texts))
-        return Response(text, mimetype=download_type("text/csv" if ext == "csv" else "application/json"),
-                        headers={"Content-Disposition": f"attachment; filename={export.slug(bot or 'generic')}-profiles.{ext}"})
+        return downloads.hold(text, f"{export.slug(bot or 'generic')}-profiles.{ext}",
+                              "text/csv" if ext == "csv" else "application/json")
 
     @app.post("/upload/<kind>")
     def upload(kind):

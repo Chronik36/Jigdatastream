@@ -57,6 +57,12 @@ def test_page_converts_and_downloads(tmp_path, caplog):
     r = c.post("/convert", data={"group": "My Group", "core": "1",
                                  "valor": (io.BytesIO(json.dumps(VALOR).encode()), "valor.json")},
                content_type="multipart/form-data")
+    # The form sends the window to a link that gives the file to a plain GET, the way the Mac window saves it.
+    assert r.status_code == 303 and r.headers["Location"].startswith("/download/")
+    link = r.headers["Location"]
+    r = c.get(link)
+    assert c.get(link).data == r.data  # fetched again (the save dialog does), same file
+    assert c.get("/download/nope").status_code == 404
     assert r.status_code == 200 and 'filename="polar-My-Group-2-accounts.json"' in r.headers["Content-Disposition"]
     assert json.loads(r.data)["polarExport"]["accounts"][0]["cookie"] == "accessToken=AT"
     assert r.mimetype == "application/octet-stream"  # the Mac window saves it instead of showing it as text
