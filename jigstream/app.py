@@ -84,7 +84,7 @@ def create_app(db_path=None):
     app.register_blueprint(storage.bp)
     app.register_blueprint(packs.bp)
     app.register_blueprint(sessionconvert.bp)
-    app.register_blueprint(downloads.bp)
+    downloads.init_app(app)
 
     @app.context_processor
     def nav_flags():
