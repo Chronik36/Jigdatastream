@@ -59,6 +59,7 @@ def test_page_converts_and_downloads(tmp_path, caplog):
                content_type="multipart/form-data")
     assert r.status_code == 200 and 'filename="polar-My-Group-2-accounts.json"' in r.headers["Content-Disposition"]
     assert json.loads(r.data)["polarExport"]["accounts"][0]["cookie"] == "accessToken=AT"
+    assert r.mimetype == "application/octet-stream"  # the Mac window saves it instead of showing it as text
     assert "pw1" not in caplog.text and "AT" not in caplog.text.replace("ATTEMPT", "")
     r = c.post("/convert", data={"valor": (io.BytesIO(b"{}"), "v.json")}, content_type="multipart/form-data")
     assert r.status_code == 302

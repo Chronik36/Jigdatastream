@@ -7,6 +7,7 @@ from datetime import date
 
 from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
 
+from . import download_type
 from . import bank, budget, db, inbox, ledger, recurring, sales
 from .config import Config
 from .llm import from_config as llm_for
@@ -196,7 +197,7 @@ def budget_save():
 def export():
     month = request.args.get("month")
     month = month if month and re.fullmatch(r"\d{4}-\d{2}", month) else None
-    return Response(budget.export_csv(_con(), month), mimetype="text/csv", headers={
+    return Response(budget.export_csv(_con(), month), mimetype=download_type("text/csv"), headers={
         "Content-Disposition": f"attachment; filename=botting-expenses{'-' + month if month else ''}.csv"})
 
 

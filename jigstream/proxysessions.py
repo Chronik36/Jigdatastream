@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, Response, current_app, flash, redirect, request, url_for
 
+from . import download_type
 from . import db, logs
 
 bp = Blueprint("proxysessions", __name__)
@@ -435,5 +436,5 @@ def export():
     """Every shared and taught setting on this Mac, scrubbed: for the developer to ship as jigstream/shared/motions.json."""
     con = _con()
     merged = merge([{"motions": shared(con)}, build(con)])
-    return Response(json.dumps(merged, indent=1), mimetype="application/json",
+    return Response(json.dumps(merged, indent=1), mimetype=download_type("application/json"),
                     headers={"Content-Disposition": "attachment; filename=motions.json"})

@@ -30,6 +30,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
 
+from . import download_type
 from . import logs
 
 FORMAT = "bottrack-lessons"
@@ -566,5 +567,5 @@ def export_merged():
     """Every shared lesson on this Mac in one pack: for the developer to ship as jigstream/shared/lessons.json."""
     store = _store()
     merged = merge([{"lessons": shared(store.db)}])
-    return Response(json.dumps(merged, indent=1), mimetype="application/json",
+    return Response(json.dumps(merged, indent=1), mimetype=download_type("application/json"),
                     headers={"Content-Disposition": "attachment; filename=lessons.json"})
