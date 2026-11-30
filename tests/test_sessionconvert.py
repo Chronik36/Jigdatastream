@@ -69,3 +69,30 @@ def test_page_converts_and_downloads(tmp_path, caplog):
     assert "pw1" not in caplog.text and "AT" not in caplog.text.replace("ATTEMPT", "")
     r = c.post("/convert", data={"valor": (io.BytesIO(b"{}"), "v.json")}, content_type="multipart/form-data")
     assert r.status_code == 302
+
+
+def test_mac_window_writes_the_file_into_downloads(tmp_path, monkeypatch):
+    from jigstream import downloads
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(downloads, "on_mac_window", lambda: True)
+    app = create_app(db_path=str(tmp_path / "t.db"))
+    c = app.test_client()
+    for _ in range(2):  # the second one gets its own name instead of replacing the first
+        r = c.post("/convert", data={"group": "G", "valor": (io.BytesIO(json.dumps(VALOR).encode()), "valor.json")},
+                   content_type="multipart/form-data", headers={"Referer": "http://localhost/convert"},
+                   follow_redirects=True)
+        assert r.status_code == 200 and "Saved polar-G-2-accounts" in r.get_data(as_text=True)
+    saved = sorted(p.name for p in (tmp_path / "Downloads").iterdir())
+    assert saved == ["polar-G-2-accounts (2).json", "polar-G-2-accounts.json"]
+    assert json.loads((tmp_path / "Downloads" / saved[1]).read_text())["polarExport"]["accountGroup"] == "G"
+    r = c.get("/bank/export.csv", headers={"Referer": "http://localhost/bank"})  # GET downloads too
+    assert r.status_code == 302 and r.headers["Location"] == "/bank"
+    assert any(p.suffix == ".csv" for p in (tmp_path / "Downloads").iterdir())
+
+
+def test_falls_back_when_downloads_is_refused(tmp_path):
+    from jigstream import downloads
+    blocked = tmp_path / "blocked"
+    blocked.write_text("a file, not a folder")
+    path = downloads.save([b"{}"], "x.json", [blocked, tmp_path / "exports"])
+    assert path == tmp_path / "exports" / "x.json"
