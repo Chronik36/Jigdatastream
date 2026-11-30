@@ -54,7 +54,7 @@ def test_profile_builder_groups_distribute_and_export(tmp_path):
     page = client.get("/profiles?group=Walmart").get_data(as_text=True)
     assert "Target 3" in page and "Amex •••• 8431" in page and "Target 1" not in page.split("pgrid")[1]
     assert "Mass Distribute" in page and "+ Create profile" in page
-    out = json.loads(client.post("/profiles/export", data={"bot": "", "names": ["Target 3"]}).data)
+    out = json.loads(client.post("/profiles/export", data={"bot": "", "names": ["Target 3"]}, follow_redirects=True).data)
     assert out[0]["card"]["number"] == "371449635398431" and out[0]["card"]["holder"] == "Alex R"
     assert "•••• 8431" in client.get("/cards").get_data(as_text=True)
     assert client.get(f"/cards/{card_id}/reveal").get_json()["cvv"] == "1234"

@@ -59,7 +59,7 @@ def test_profile_pages(tmp_path):
     assert client.post("/profiles/save", data=form).status_code == 302
     r = db.connect(path).execute("SELECT * FROM profiles").fetchone()
     assert (r["name"], r["bill_address1"], r["bill_state"]) == ("Main VCC 2", "1 New St", "Texas")
-    resp = client.post("/profiles/export", data={"bot": "Stellar"})
+    resp = client.post("/profiles/export", data={"bot": "Stellar"}, follow_redirects=True)
     assert json.loads(resp.data)[0]["shipping"]["address1"] == "1 New St"
     client.post("/profiles/Main VCC 2/delete")
     assert db.connect(path).execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == 0
