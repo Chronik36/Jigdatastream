@@ -566,6 +566,22 @@ example on the <a href="#training">Training</a> page (task “Read resale prices
 alone for 15 minutes; BotTrack never tries to get around a block.</div>
 </section>{% endif %}
 
+{% if "sessionconvert.page" in pages %}<section id="convert" data-title="Valor → Polar">
+<h2>Valor → Polar</h2>
+<div class="where">Sidebar → Bot tools → <b>Valor → Polar</b> (on the Mac)</div>
+<p>Moves signed-in Target accounts from Valor to Polar AIO without logging in again. It turns a Valor Target session export into a
+Polar accounts file on your Mac and hands it straight back; BotTrack doesn't keep the file or write its contents to the logs.</p>
+<ol class="steps">
+<li>In Valor, export your Target sessions to a JSON file.</li>
+<li>Pick that file under <span class="ui">Valor session file</span> and type the <span class="ui">Account group name</span> the accounts should land in on Polar.</li>
+<li>Tick <span class="ui">Keep core sign-in cookies only</span> to carry just the cookies Target needs to stay signed in (accessToken, idToken, login-session, refreshToken, TealeafAkaSid, visitorId).</li>
+<li>Re-importing accounts Polar already has? Pick an earlier Polar accounts export under <span class="ui">Reuse account IDs</span>: accounts with the same email keep their Polar ID, so the import updates them instead of adding copies.</li>
+<li>Press <span class="ui">Convert and download</span> and import the file into Polar.</li>
+</ol>
+<div class="warn">The file holds passwords and sign-in cookies. Delete it after importing. This page only opens on the Mac, never on the phone.</div>
+<p>It also runs from Terminal: <code>python -m jigstream.sessionconvert valor.json -o polar.json --group "My group" --polar-ref old-polar.json --core-cookies-only</code>.</p>
+</section>{% endif %}
+
 {% if "stock.stock_page" in pages %}<section id="stock" data-title="In-store stock">
 <h2>In-store stock</h2>
 <div class="where">Sidebar → Bot tools → <b>In-store stock</b></div>

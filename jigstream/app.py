@@ -12,7 +12,7 @@ from . import address as A
 from . import accountkeys, addresscheck, filevault, backup, bases, dropdays, devmail, jigexpr, ordersheet, peersync, pricecheck, proxylogin, proxysessions, storeaccounts, browsers, undo
 from . import (analysis, bankpages, cardcheck, cardlocks, browsertrack, carriers, db, discord, drop, lookup, emailbook, engines, expensepages, export,
                inbox, keywords, logs, manual, mobile, overview, parsers, products, profilebook, profilematch, profiles, recurring,
-               market, packs, proxies, proxyaccounts, review, stock, stuck, tasks, tracking, training, updater, wallet, webtrain)
+               market, packs, proxies, proxyaccounts, review, sessionconvert, stock, stuck, tasks, tracking, training, updater, wallet, webtrain)
 from .config import Config, format_accounts, save_env
 from .extract import STATUSES, carrier_for
 from .llm import from_config as llm_for, installed_models
@@ -81,6 +81,7 @@ def create_app(db_path=None):
     from . import storage
     app.register_blueprint(storage.bp)
     app.register_blueprint(packs.bp)
+    app.register_blueprint(sessionconvert.bp)
 
     @app.context_processor
     def nav_flags():
