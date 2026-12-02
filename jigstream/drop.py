@@ -309,7 +309,7 @@ SORTS = {"proxy": lambda c: (c["proxy_group"].lower() or "~", c["proxy"] or "~",
          "profile": lambda c: ((c["profile"] or "~").lower(), c["proxy_group"].lower() or "~", c["proxy"] or "~"),
          "address": lambda c: (c["address"] or "~", (c["profile"] or "~").lower(), c["proxy_group"].lower() or "~")}
 OUTCOMES = ("confirmed", "no_email", "cancelled", "decline")
-RANK = {"confirmed": 0, "no_email": 1, "cancelled": 2, "decline": 3, "failure": 4}
+RANK = {"confirmed": 0, "no_email": 1, "cancelled": 2, "decline": 3, "failure": 4, "not_order": 5}
 
 
 def leaderboard(items, key):
@@ -347,7 +347,7 @@ def drops(items, sort="proxy", cards=None):
             days.setdefault(c["day"], []).append(c)
         day_list = []
         for day, cs in sorted(days.items(), reverse=True):
-            cs.sort(key=lambda c: (SORTS[sort](c), RANK[c["outcome"]], c["ts"] or ""))
+            cs.sort(key=lambda c: (SORTS[sort](c), RANK.get(c["outcome"], 9), c["ts"] or ""))
             products = [p for p, _ in Counter(c["product"] for c in cs if c["product"]).most_common(3)]
             day_list.append({"day": day, "checkouts": cs, "products": products, "tally": tally(cs),
                              "proxies": leaderboard(cs, lambda c: c["proxy_group"] or c["proxy"] or "No proxy"),
