@@ -5,7 +5,7 @@ import logging
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import resale, sales
 from .extract import MONEY, extract, looks_like_purchase, platforms_named, purchase_proof, resale_hits
@@ -19,6 +19,7 @@ logger = logging.getLogger("jigstream.sync")
 
 RECHECK_DAYS = 60
 ERROR_STREAK = 5
+RETRY_AFTER = 30  # minutes before a quick check reads an email the model failed on again
 
 
 def search_days(config, state):
@@ -211,8 +212,12 @@ def quick_check(config, store, llm=None, newest=0, stop=None, fetch=None):
         if not ids:
             return set()
         marks = ",".join("?" * len(ids))
+        # An email the model failed on is tried again at most every RETRY_AFTER minutes, not on every check:
+        # a reply that keeps failing would otherwise hold the model for minutes each time.
+        since = (datetime.now(timezone.utc) - timedelta(minutes=RETRY_AFTER)).isoformat()
         return {r[0] for r in store.db.execute(
-            "SELECT message_id FROM emails WHERE error IS NULL AND message_id IN (%s)" % marks, ids)}
+            "SELECT message_id FROM emails WHERE (error IS NULL OR processed_at > ?) AND message_id IN (%s)"
+            % marks, [since, *ids])}
 
     def log(message, file=None):
         (logger.warning if file is sys.stderr else logger.debug)(message.strip())

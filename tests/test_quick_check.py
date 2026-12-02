@@ -94,3 +94,21 @@ class QuickCheckTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_failed_email_waits_before_the_quick_check_reads_it_again():
+    from datetime import datetime, timedelta, timezone
+    store = Store(db.connect(":memory:"))
+    store.record_email(email("Bad reply", mid="<bad@x>"), "error", "Model did not return JSON")
+    seen = []
+
+    def fetch(config, address, password, n, known):
+        seen.append(set(known(["<bad@x>"])))
+        return iter(())
+
+    cfg = Config(accounts=[("me@gmail.com", "pw")], use_examples=False)
+    quick_check(cfg, store, llm=object(), fetch=fetch)
+    old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    store.db.execute("UPDATE emails SET processed_at = ?", (old,))
+    quick_check(cfg, store, llm=object(), fetch=fetch)
+    assert seen == [{"<bad@x>"}, set()]

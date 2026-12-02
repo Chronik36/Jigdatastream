@@ -366,3 +366,17 @@ def test_checkout_shows_where_it_came_from(tmp_path):
     got = client.get(f"/drop/{b['id']}/sources").get_data(as_text=True)
     assert "No order email is matched" in got and "Thanks for your order" in got and 'action="/inbox/label"' in got
     assert client.get("/drop/9999/sources").status_code == 404
+
+
+def test_drop_page_sorts_with_a_checkout_marked_not_an_order(tmp_path, monkeypatch):
+    # Build 168: marking a checkout "not an order" then opening Drops sorted by outcome crashed (KeyError).
+    import jigstream.app as appmod
+    monkeypatch.setattr(appmod.training, "rescan", lambda *a, **k: None)
+    c, store = setup(tmp_path)
+    hook(c, "a", "Target", "Ana", "ISP A", "isp.example.net:8000", number="9001")
+    hook(c, "b", "Target", "Ana", "ISP A", "isp.example.net:8000", ts="2026-10-20T15:01:00Z")
+    b = max(r["id"] for r in drop.rows(Store(c).db))
+    client = create_app(str(tmp_path / "m.db")).test_client()
+    client.post(f"/drop/{b}/verdict", data={"verdict": "not_order"})
+    for sort in drop.SORTS:
+        assert client.get(f"/drop?site=Target&day=2026-10-20&sort={sort}").status_code == 200, sort

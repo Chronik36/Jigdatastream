@@ -69,6 +69,10 @@ def salvage_json(text):
 class LLMClient:
     # Engines that failed on a JSON schema: they get plain JSON mode from then on.
     no_schema = set()
+    # Ollama servers where the OpenAI endpoint let the model spend the whole reply thinking (newer Ollama keeps
+    # Qwen3's thinking out of `content` and ignores /no_think there): they get Ollama's own /api/chat with
+    # think off from then on.
+    native = set()
 
     def __init__(self, base_url, model, api_key="ollama", timeout=180, adapter=None, max_tokens=None):
         self.max_tokens = max_tokens  # caps each reply; None leaves it to the engine
@@ -136,6 +140,10 @@ class LLMClient:
             # (parse_json still strips any <think> block that slips through).
             user = f"{user}\n/no_think"
         messages.append({"role": "user", "content": user})
+        if self.base_url in self.native and not self.adapter:
+            content = self._native(messages, json_mode)
+            if content is not None:
+                return content
         payload = {"model": self.model, "temperature": 0, "messages": messages}
         if self.max_tokens:
             payload["max_tokens"] = self.max_tokens
@@ -177,14 +185,47 @@ class LLMClient:
                 f"Could not reach the local model at {self.base_url} ({e}). Is Ollama running?"
             ) from e
         try:
-            content = body["choices"][0]["message"]["content"] or ""
+            choice = body["choices"][0]
+            content = choice["message"]["content"] or ""
             if not content.strip():
                 logger.warning("model %s gave an empty reply (finish_reason %s)", self.model,
-                               body["choices"][0].get("finish_reason"))
+                               choice.get("finish_reason"))
+                thought = choice["message"].get("reasoning") or choice["message"].get("reasoning_content")
+                if (thought or choice.get("finish_reason") == "length") and not self.adapter \
+                        and self.base_url not in self.native:
+                    retry = self._native(messages, json_mode)
+                    if retry is not None and retry.strip():
+                        logger.info("model %s: thinking turned off through Ollama's own API for %s",
+                                    self.model, self.base_url)
+                        self.native.add(self.base_url)
+                        return retry
             return content
         except (KeyError, IndexError, TypeError) as e:
             logger.warning("model %s returned unusable output: %s", self.model, str(body)[:2000])
             raise LLMError(f"Model did not return JSON: {str(body)[:300]}") from e
+
+
+    def _native(self, messages, json_mode):
+        """Ask through Ollama's own /api/chat with thinking off. None when the server isn't Ollama (or fails),
+        so the caller keeps the OpenAI-style reply."""
+        root = re.sub(r"/v1$", "", self.base_url)
+        payload = {"model": self.model, "messages": messages, "stream": False, "think": False,
+                   "options": {"temperature": 0}}
+        if self.max_tokens:
+            payload["options"]["num_predict"] = self.max_tokens
+        if isinstance(json_mode, dict) and self.base_url not in self.no_schema:
+            payload["format"] = json_mode
+        elif json_mode:
+            payload["format"] = "json"
+        req = urllib.request.Request(f"{root}/api/chat", data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            body = self._send(req)
+            return body["message"]["content"] or ""
+        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as e:
+            logger.info("model server at %s has no Ollama /api/chat (%s)", root, e)
+            self.native.discard(self.base_url)
+            return None
 
 
 def _error_text(e):
