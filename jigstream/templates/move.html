@@ -1,0 +1,47 @@
+{% extends "base.html" %}{% block body %}
+{% if fresh %}<div style="max-width:620px;margin:4vh auto 0">
+<h2 style="margin:6px 0">Bring everything from your old computer</h2>
+<p class="muted">On your old computer, open Setup, then <b>Move to a new computer</b>, and make the file there. Copy it to this computer
+(AirDrop, a USB stick, iCloud Drive, Google Drive or email to yourself), then pick it below with the password you chose for it.</p>
+{% else %}<p><a href="/setup">← Setup</a></p>
+<h2 style="margin:6px 0">Move to a new computer</h2>
+<p class="muted">Put everything BotTrack keeps into one locked file, then bring it in on your new Mac or PC. It holds your orders, expenses,
+sales, profiles, cards, proxies, store and proxy sign-ins, training and trained AI readers, settings, Gmail connections and BotTrack key.</p>
+
+<section class="panel" style="margin:14px 0">
+<h3 style="margin-top:0">1. Make the file on this computer</h3>
+<p>Pick a password for the file. It locks everything inside, so the file alone is no use to anyone else. You'll type it once on the new
+computer; without it the file can't be opened, by you either.</p>
+<form method="post" action="{{url_for('move.make_file')}}" style="display:flex;gap:8px;flex-wrap:wrap"><input type="hidden" name="csrf" value="{{csrf_token()}}">
+<input type="password" name="password" placeholder="Password for the file ({{min_password}}+ characters)" minlength="{{min_password}}" required autocomplete="new-password" style="flex:1;min-width:200px">
+<input type="password" name="again" placeholder="Same password again" minlength="{{min_password}}" required autocomplete="new-password" style="flex:1;min-width:200px">
+<label class="muted small" style="flex-basis:100%"><input type="checkbox" name="adapters" value="1" checked> Include AI readers trained on the Training page (Mac only, they can be large)</label>
+<button>Make the file and download</button></form>
+<p class="muted small">It's saved to your Downloads folder as "BotTrack move (date).btbackup".</p>
+</section>
+
+<section class="panel" style="margin:14px 0">
+<h3 style="margin-top:0">2. Set up the new computer</h3>
+<ol style="margin:0;padding-left:20px">
+<li>Copy the file to the new computer (AirDrop, a USB stick, iCloud Drive, Google Drive or email to yourself).</li>
+<li>Install BotTrack there from the download link.</li>
+<li>On its first screen, press <b>Bring everything from my old computer</b>, pick the file and type the password.</li>
+<li>BotTrack restarts with everything. Pair your phone again with the QR code on Setup, and sign in again in any browser on the Browsers page that kept its session (Chrome locks those to one computer).</li>
+<li>Stop using BotTrack on this computer: the new one takes its place.</li>
+</ol>
+</section>
+
+<h3>Already set up the new computer?</h3>
+{% endif %}
+<section class="panel" style="margin:14px 0">
+{% if not fresh %}<p class="muted" style="margin-top:0">If this is the new computer, bring the file in here. Everything on this computer is replaced
+by what's in the file (what's here now is backed up first).</p>{% endif %}
+<form method="post" action="{{url_for('move.bring_in')}}" enctype="multipart/form-data" style="display:flex;gap:8px;flex-wrap:wrap"
+ data-confirm="Replace everything in BotTrack on this computer with what's in this file?"><input type="hidden" name="csrf" value="{{csrf_token()}}">
+<input type="file" name="file" accept=".btbackup" required style="flex:1;min-width:200px">
+<input type="password" name="password" placeholder="The file's password" required autocomplete="off" style="flex:1;min-width:180px">
+<button>Bring it in</button></form>
+<p class="muted small">A daily backup file from the Backups page works here too.</p>
+</section>
+{% if fresh %}<p class="muted small"><a href="/">← Back</a></p></div>{% endif %}
+{% endblock %}
