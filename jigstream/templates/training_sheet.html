@@ -1,0 +1,55 @@
+{% extends "base.html" %}{% block body %}
+<style>
+.bs{display:grid;gap:14px;max-width:900px}
+.bs .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bs input[type=file]{margin:0;max-width:100%}
+.bs .ln{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:8px 0;border-top:1px solid var(--line,#8883)}
+.bs .ln code{white-space:normal;overflow-wrap:anywhere;font-size:12.5px}
+.bs .ln small{grid-column:1/-1}
+</style>
+<h2 style="margin:6px 0">Learn from a sheet</h2>
+<p class="muted">Open the spreadsheet you keep your orders in. BotTrack checks its cancel reader against how your sheet sorted each email,
+learns the subject lines each store uses for cancels, and cancels the orders your sheet says were cancelled.
+The file is read on this Mac and not kept; only the rules and the cancelled order numbers are saved here, and none of it is ever shared.</p>
+
+<div class="stats"><a class="card" href="#b-have">Subject rules saved <b>{{have.rules}}</b></a>
+<a class="card" href="#b-have">Cancelled order numbers saved <b>{{have.cancels}}</b></a></div>
+
+<form class="panel bs" method="post" action="/training/sheet" enctype="multipart/form-data">
+  <label style="display:grid;gap:6px;font-weight:600">Your sheet
+    <input type="file" name="sheet" accept=".xlsx,.csv,text/csv" required>
+    <small class="muted" style="font-weight:400">Google Sheets: File › Download › Microsoft Excel (.xlsx). Every tab is read.</small></label>
+  <label class="row"><input type="checkbox" name="save" value="1" checked> Save what it learns and cancel the orders the sheet says were cancelled
+    <small class="muted">(untick to only check)</small></label>
+  <div class="row"><button type="submit">Read the sheet</button></div>
+  <p class="muted small" style="margin:0">BotTrack uses a tab when its first row has a <b>Subject</b> column and a <b>Type</b> or <b>Kind</b> column
+  (Placed, Cancel, Partial cancel, Refund, Shipped…), with <b>From</b>, <b>Order number</b> and <b>Body</b> when there are,
+  or an <b>Order number</b> column with a <b>Type</b> column saying Full cancel or Partial cancel.
+  A subject becomes a rule once {{min_seen}} or more emails from one store share it (numbers left out) with the same type.
+  Partial cancels never cancel an order.</p>
+</form>
+
+{% if report %}{% set t = report.totals %}
+<section class="panel bs" id="b-check">
+<h3 style="margin:0">How BotTrack's cancel reader did</h3>
+<div class="stats"><a class="card" href="#b-check">Email rows <b>{{t.emails}}</b></a>
+<a class="card" href="#b-check">Cancels on the sheet <b>{{t.cancels}}</b></a>
+<a class="card" href="#b-check">Caught by BotTrack <b>{{t.cancels_caught}}</b></a>
+<a class="card" href="#b-check">Wrongly called a cancel <b>{{t.false_cancels}}</b></a></div>
+{% for r in report.rows %}<div class="ln"><code>{{r.shape}}</code>
+<span class="pill {{'s-delivered' if r.agree else 's-exception'}}">{{'Agree' if r.agree else 'Disagree'}} ×{{r.n}}</span>
+<small class="muted">{{r.sender_domain or "unknown store"}} · sheet says <b>{{r.sheet}}</b> · BotTrack says <b>{{r.bottrack}}</b></small></div>{% endfor %}
+</section>
+<section class="panel bs" id="b-rules">
+<h3 style="margin:0">{{report.rules|length}} subject rule{{'' if report.rules|length == 1 else 's'}} learned{% if not report.saved %} (not saved){% endif %}</h3>
+{% for r in report.rules %}<div class="ln"><code>{{r.shape}}</code><span class="pill">{{r.label}} ×{{r.seen}}</span>
+<small class="muted">{{r.sender_domain}}{% if r.label == 'cancelled' %} · an email like this now cancels its order{% endif %}</small></div>{% endfor %}
+<p class="muted small" style="margin:0">{{report.cancelled}} order number{{'' if report.cancelled == 1 else 's'}} the sheet says were cancelled.
+{% if report.saved %}{{report.marked}} order{{'' if report.marked == 1 else 's'}} newly marked cancelled.{% endif %}</p>
+</section>
+{% endif %}
+
+<section class="panel" id="b-have"><h3 style="margin-top:0">Saved from your sheet</h3>
+<p class="muted small">{{have.rules}} subject rules and {{have.cancels}} cancelled order numbers. Orders cancelled because of the sheet say "your bookkeeping sheet" under Cancelled because.</p>
+<form method="post" action="/training/sheet/forget"><button class="secondary" type="submit">Forget what the sheet taught</button></form></section>
+{% endblock %}
