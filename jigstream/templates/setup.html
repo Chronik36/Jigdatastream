@@ -93,6 +93,10 @@ The token is saved only on this Mac.</p>
 <h3 id="backups">Backups</h3>
 <p>Save everything to a locked file on this computer every day, and restore it if anything happens. <a href="{{url_for('backup.page')}}">Backups</a></p>
 
+<h3 id="move">Move to a new computer</h3>
+<p>Put everything (orders, settings, sign-ins, training, Gmail connections, your key) into one locked file and bring it in on a new Mac or PC.
+<a href="{{url_for('move.page')}}">Move to a new computer</a></p>
+
 {% if is_developer or not keys_on %}<h3 id="keys">Account keys</h3>
 <p>Make the keys people need to use BotTrack. <a href="{{url_for('accountkeys.keys_page')}}">Account keys</a></p>{% endif %}
 

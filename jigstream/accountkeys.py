@@ -38,7 +38,7 @@ REVOKED_URL = "https://raw.githubusercontent.com/Chronik36/Jigdatastream/main/ji
 GRACE_DAYS = 7
 PREFIX = "BT1K-"
 # Pages that still open while locked: entering a key, connecting the Gmail it's for, updates and logs.
-OPEN_PATHS = ("/activate", "/static/", "/setup/inbox", "/update", "/logs", "/m/manifest", "/api/changes")
+OPEN_PATHS = ("/activate", "/move/new", "/static/", "/setup/inbox", "/update", "/logs", "/m/manifest", "/api/changes")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS license_keys (
     kid TEXT PRIMARY KEY, email TEXT, note TEXT, issued_at TEXT, expires TEXT, revoked_at TEXT, key TEXT

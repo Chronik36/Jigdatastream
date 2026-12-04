@@ -28,7 +28,7 @@ SNOOZE = timedelta(days=1)
 CHECK_EVERY = 60  # seconds a status answer is reused
 SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?FileVault"
 OPEN_PATHS = ("/filevault", "/static/", "/update", "/logs", "/m/manifest", "/api/changes", "/m/api/changes",
-              "/activate", "/setup/inbox")
+              "/activate", "/setup/inbox", "/move/new")
 
 _cache = {"at": 0.0, "on": None}
 
