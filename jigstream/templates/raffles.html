@@ -1,0 +1,100 @@
+{% extends "base.html" %}{% block body %}
+<style>
+.phead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}.phead h2{margin:0;flex:1}.phead form{margin:0}
+.rw-acct{margin:0 0 16px}.rw-acct h3{margin:0 0 8px;font-size:15px;word-break:break-all}
+.rw-type{margin:8px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.rw{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
+.rw .prod{flex:1 1 260px;min-width:0}.rw .prod b{font-weight:600}.rw .prod small{display:block;color:var(--muted)}
+.rw .when{font-size:13px;white-space:nowrap}.rw form{margin:0}
+.rw.due{border-color:var(--orange,#f59e0b);background:rgba(245,158,11,.08)}
+.rw.missed{border-color:var(--red,#ef4444);opacity:.8}.rw.bought{opacity:.55}
+.rw .tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+.rw.due .tag{color:var(--orange,#f59e0b)}.rw.missed .tag{color:var(--red,#ef4444)}.rw.bought .tag{color:var(--green)}
+.rw label.b{display:flex;gap:6px;align-items:center;font-size:13px;white-space:nowrap;cursor:pointer}
+.rw .ty{font-size:12px;padding:2px 6px;max-width:190px;margin:0}
+.rw-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 16px}.rw-tools form{margin:0}
+.rw-by{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 12px;font-size:13px}
+.rw-by a{padding:4px 12px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted)}.rw-by a.on{color:var(--accent);background:var(--accent-soft)}
+.rw-day{margin:18px 0 8px;font-size:17px}
+.timer{font-variant-numeric:tabular-nums;font-weight:700;font-size:14px;padding:3px 10px;border-radius:8px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+.timer.soon{background:rgba(245,158,11,.15);color:var(--orange,#f59e0b)}.timer.urgent{background:rgba(239,68,68,.15);color:var(--red,#ef4444)}
+.timer.over{background:none;color:var(--muted);font-weight:400}
+textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
+</style>
+<div class="phead"><h2>Target raffle wins</h2>
+<form method="post" action="/raffles/scan"><button {{'disabled' if state.running or not inboxes}}>{{ 'Scanning…' if state.running else 'Scan my inboxes' }}</button></form></div>
+<p class="muted">Finds every “You were selected in the drawing!” email from Target in your inboxes (All Mail, the Raffle Wins label and Spam),
+and lists the wins by the account they were sent to, then by product. Tick <b>Bought</b> once you've checked out, so the ones still to buy stand out before their deadline.</p>
+{% if not inboxes %}<p class="bad">Add an inbox in <a href="/setup">Setup</a> first.</p>{% endif %}
+{% if state.running %}<p id="rw-run" class="muted">Reading {{state.inbox or "your inboxes"}}…</p>{% elif state.done %}<p class="muted">{{state.done}}</p>{% endif %}
+{% for p in state.problems %}<p class="bad">{{p}}</p>{% endfor %}
+
+<div class="stats">
+<a class="card{{' on' if show == 'all'}}" href="/raffles">Wins <b>{{total}}</b></a>
+<a class="card{{' bad' if counts.tobuy}}{{' on' if show == 'tobuy'}}" href="/raffles?show=tobuy">Still to buy <b>{{counts.tobuy}}</b></a>
+<a class="card ok{{' on' if show == 'bought'}}" href="/raffles?show=bought">Bought <b>{{counts.bought}}</b></a>
+<a class="card{{' on' if show == 'missed'}}" href="/raffles?show=missed">Missed <b>{{counts.missed}}</b></a>
+<a class="card" href="/raffles">Accounts <b>{{accounts}}</b></a></div>
+
+<div class="rw-tools">
+<a class="button" href="/raffles/export.csv?show={{show}}">Export CSV</a>
+<button type="button" id="rw-copy">Copy for Google Sheets</button>
+<textarea class="tsv" id="rw-tsv" readonly>{{tsv}}</textarea>
+{% if soonest %}<span class="muted">Next deadline: <b data-when="{{soonest}}"></b></span>{% endif %}
+</div>
+
+<div class="rw-by">Group: <a href="/raffles?show={{show}}" class="{{'on' if by == 'date'}}">By checkout date</a>
+<a href="/raffles?show={{show}}&by=account" class="{{'on' if by == 'account'}}">By account</a></div>
+{% if not total or not groups or not groups[0][1] %}<p class="muted">{{ 'No wins found yet. Press Scan my inboxes.' if not total else 'Nothing here.' }}</p>{% endif %}
+{% for day, accts in groups %}{% if day %}<h3 class="rw-day">{{day}} </h3>{% endif %}
+{% for account, types in accts %}<div class="panel rw-acct">
+<h3>{{account}}</h3>
+{% for type, wins in types.items() %}<div class="rw-type">{{type}} · {{wins|length}}</div>
+{% for w in wins %}<div class="rw {{w.status}}" data-id="{{w.id}}">
+  <div class="prod"><b>{% if w.tcin %}<a href="https://www.target.com/p/-/A-{{w.tcin}}" target="_blank" rel="noopener">{{w.product or "Unknown product"}}</a>{% else %}{{w.product or "Unknown product"}}{% endif %}</b>
+    <small>{{ "Hi, " ~ w.first_name if w.first_name }}{% if w.received %} · won {{w.received[:10]}}{% endif %}{% if not w.product_full and w.product %} · title cut short in the email{% endif %}</small></div>
+  <span class="when">{% if w.deadline %}until <b data-when="{{w.deadline}}">{{w.deadline_text}}</b>{% else %}{{w.deadline_text or "no deadline read"}}{% endif %}</span>
+  {% if w.deadline and w.status != "bought" %}<span class="timer" data-left="{{w.deadline}}"></span>{% endif %}
+  <span class="tag">{{ {"due": "To buy", "open": "To buy", "bought": "Bought", "missed": "Missed"}[w.status] }}</span>
+  <form method="post" action="/raffles/{{w.id}}/type" class="rw-typef"><input class="ty" name="type" value="{{w.type}}" title="Product type: change it and press Enter"></form>
+  <form method="post" action="/raffles/{{w.id}}/bought"><input type="hidden" name="bought" value="{{0 if w.bought else 1}}">
+    <label class="b"><input type="checkbox" {{'checked' if w.bought}} onchange="this.form.submit()"> Bought</label></form>
+</div>{% endfor %}{% endfor %}
+</div>{% endfor %}{% endfor %}
+
+<script>
+(function(){
+  var now = Date.now();
+  document.querySelectorAll("[data-when]").forEach(function(el){
+    var t = new Date(el.dataset.when), left = t - now, h = Math.round(left / 36e5);
+    var txt = t.toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
+    if (left > 0) txt += h < 48 ? " (" + (h < 1 ? "under 1 h" : h + " h") + " left)" : " (" + Math.round(h / 24) + " days left)";
+    el.textContent = txt;
+  });
+  function tick(){
+    var t = Date.now();
+    document.querySelectorAll("[data-left]").forEach(function(el){
+      var left = Math.floor((new Date(el.dataset.left) - t) / 1000);
+      if (left <= 0) { el.textContent = "Time's up"; el.className = "timer over"; return; }
+      var d = Math.floor(left / 86400), h = Math.floor(left % 86400 / 3600), m = Math.floor(left % 3600 / 60), s = left % 60;
+      var pad = function(n){ return (n < 10 ? "0" : "") + n; };
+      el.textContent = (d ? d + "d " : "") + pad(h) + ":" + pad(m) + ":" + pad(s) + " left";
+      el.className = "timer" + (left < 3 * 3600 ? " urgent" : left < 12 * 3600 ? " soon" : "");
+    });
+  }
+  tick(); setInterval(tick, 1000);
+  var copy = document.getElementById("rw-copy");
+  copy.onclick = function(){
+    var box = document.getElementById("rw-tsv"), text = box.value;
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).catch(function(){ box.select(); document.execCommand("copy"); })
+      .then(function(){ copy.textContent = "Copied: paste into cell A1"; setTimeout(function(){ copy.textContent = "Copy for Google Sheets"; }, 2500); });
+  };
+  {% if state.running %}var poll = setInterval(function(){
+    fetch("/raffles/state").then(function(r){ return r.json(); }).then(function(s){
+      if (!s.running) { clearInterval(poll); location.reload(); }
+      else { var p = document.getElementById("rw-run"); if (p) p.textContent = "Reading " + (s.inbox || "your inboxes") + "…"; }
+    });
+  }, 2000);{% endif %}
+})();
+</script>
+{% endblock %}
