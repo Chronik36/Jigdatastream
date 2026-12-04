@@ -566,6 +566,20 @@ example on the <a href="#training">Training</a> page (task “Read resale prices
 alone for 15 minutes; BotTrack never tries to get around a block.</div>
 </section>{% endif %}
 
+{% if "rafflewins.page" in pages %}<section id="raffles" data-title="Raffle wins">
+<h2>Raffle wins</h2>
+<div class="where">Sidebar → Bot tools → <b>Raffle wins</b></div>
+<p>Lists every Target “You were selected in the drawing!” email in your inboxes (All Mail, the Raffle Wins label and Spam), grouped by the
+account it was sent to (the Hide My Email address in To), then by product type (ETB, Booster Bundle, Collection and so on).</p>
+<ol class="steps">
+<li>Press <span class="ui">Scan my inboxes</span>. It reads the inboxes from Setup, read-only, and keeps what it found; scan again any time to add new wins.</li>
+<li>Each win shows the product (the full title when the email's picture or Shop now link has it), the first name it greeted, and the purchase deadline with the time left.</li>
+<li>Tick <span class="ui">Bought</span> after checking out. Wins still to buy are highlighted; ones past their deadline show as Missed. The cards at the top filter the list.</li>
+<li>Type a different product type in a win's box and press Enter to regroup it; scans keep your choice.</li>
+<li><span class="ui">Export CSV</span> downloads the list, and <span class="ui">Copy for Google Sheets</span> copies it ready to paste into cell A1.</li>
+</ol>
+</section>{% endif %}
+
 {% if "sessionconvert.page" in pages %}<section id="convert" data-title="Valor → Polar">
 <h2>Valor → Polar</h2>
 <div class="where">Sidebar → Bot tools → <b>Valor → Polar</b> (on the Mac)</div>
