@@ -1,6 +1,6 @@
-"""Mark an order cancelled from any one of the three things that say it was: the store's cancel email, the bot's
-decline or cancel webhook, or the card charge for it coming back as a refund. Where several agree, all of them are
-kept as the reason (tracked_orders.cancel_why), so the order sheet can say why it was cancelled.
+"""Mark an order cancelled from any one of the things that say it was: the store's cancel email, the bot's
+decline or cancel webhook, the card charge for it coming back as a refund, or your own bookkeeping sheet
+(booktrain.py). Where several agree, all of them are kept as the reason (tracked_orders.cancel_why), so the order sheet can say why it was cancelled.
 
 Only orders that haven't shipped are touched (a refund after it shipped is a return), and a status set by hand is
 never changed.
@@ -8,7 +8,7 @@ never changed.
 import json
 from datetime import timedelta
 
-from . import bank, stuck
+from . import bank, booktrain, stuck
 
 # Statuses a cancel can replace. Once it shipped, only the emails decide (orderstore._save_order).
 OPEN = ("", "unknown", "ordered", "processing", "exception", "cancelled")
@@ -135,7 +135,8 @@ def reconcile(con):
     if not orders:
         return 0
     found = {}
-    for signals in (_email_signals(con, orders), _bot_signals(con, orders), _card_signals(con, orders)):
+    for signals in (_email_signals(con, orders), _bot_signals(con, orders), _card_signals(con, orders),
+                    booktrain.signals(con, orders)):
         for oid, why in signals.items():
             found.setdefault(oid, []).append(why)
     marked = 0
