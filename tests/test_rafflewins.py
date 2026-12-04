@@ -95,3 +95,19 @@ def test_page_lists_wins(tmp_path, monkeypatch):
     assert rafflewins.rows(con)[0]["bought"] == 1
     csv = c.get("/raffles/export.csv")
     assert csv.status_code == 200 and b"fake.alias01@icloud.com" in csv.data
+
+
+def test_grouped_by_purchase_deadline_day(tmp_path, monkeypatch):
+    con = db.connect(str(tmp_path / "t.db"))
+    rafflewins.save(con, [rafflewins.parse_win(win_email(deadline="Dec 6 at 10am CT", mid="<a@example.com>")),
+                          rafflewins.parse_win(win_email(to="fake.alias02@icloud.com", mid="<b@example.com>"))])
+    days = rafflewins.grouped(rafflewins.rows(con))
+    assert [d for d, _ in days] == ["Purchase deadline Fri Dec 5", "Purchase deadline Sat Dec 6"]
+    assert days[0][1][0][0] == "fake.alias02@icloud.com"
+    by_account = rafflewins.grouped(rafflewins.rows(con), "account")
+    assert [a for a, _ in by_account[0][1]] == ["fake.alias01@icloud.com", "fake.alias02@icloud.com"]
+    monkeypatch.chdir(tmp_path)
+    app = create_app(str(tmp_path / "t.db"))
+    page = app.test_client().get("/raffles").get_data(as_text=True)
+    assert "Purchase deadline Fri Dec 5" in page and "data-left=" in page
+    assert "By account" in app.test_client().get("/raffles?by=account").get_data(as_text=True)

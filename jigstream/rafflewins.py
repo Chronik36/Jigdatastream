@@ -316,6 +316,28 @@ def rows(con, show="all", now=None):
     return out
 
 
+def checkout_day(w):
+    """(sort key, label) of the day a win must be bought by, in the deadline's own time zone (Target's is CT)."""
+    if not w["deadline"]:
+        return ("9999", "No deadline read")
+    d = datetime.fromisoformat(w["deadline"])
+    return (d.date().isoformat(), f"Purchase deadline {d:%a %b} {d.day}")
+
+
+def grouped(wins, by="date"):
+    """Sections of wins: by checkout day (soonest first), then account, then product type; or by account, then
+    type. Returns [(heading, [(subheading, {type: [win, ...]})])]."""
+    if by == "account":
+        sections = {"": {}}
+        for w in wins:
+            sections[""].setdefault(w["account"] or "(no address)", {}).setdefault(w["type"], []).append(w)
+        return [("", list(sections[""].items()))]
+    days = {}
+    for w in sorted(wins, key=lambda w: checkout_day(w)[0]):
+        days.setdefault(checkout_day(w), {}).setdefault(w["account"] or "(no address)", {}).setdefault(w["type"], []).append(w)
+    return [(label, list(accounts.items())) for (_, label), accounts in days.items()]
+
+
 def set_bought(con, win_id, bought=True):
     ensure(con)
     con.execute("UPDATE raffle_wins SET bought=?, bought_at=? WHERE id=?",
@@ -447,13 +469,12 @@ def _blueprint():
         everything = rows(con())
         wins = [w for w in everything if show == "all" or w["status"] == show
                 or (show == "tobuy" and w["status"] in ("due", "open"))]
-        groups = {}
-        for w in wins:
-            groups.setdefault(w["account"] or "(no address)", {}).setdefault(w["type"], []).append(w)
+        by = "account" if request.args.get("by") == "account" else "date"
+        groups = grouped(wins, by)
         counts = {k: sum(1 for w in everything if w["status"] == k) for k in ("due", "open", "bought", "missed")}
         counts["tobuy"] = counts["due"] + counts["open"]
         soonest = min((w["deadline"] for w in everything if w["status"] == "due"), default="")
-        return render_template("raffles.html", groups=groups, show=show, counts=counts, total=len(everything),
+        return render_template("raffles.html", groups=groups, by=by, show=show, counts=counts, total=len(everything),
                                accounts=len({w["account"] for w in everything}), soonest=soonest, state=state,
                                tsv=export(wins, "\t"), inboxes=len(Config.from_env().accounts), now=datetime.now(timezone.utc))
 
