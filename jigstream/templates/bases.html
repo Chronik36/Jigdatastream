@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block body %}
 {% set editing = (r.bases|selectattr("id", "equalto", edit)|first) if edit else None %}
 <h2>Base addresses</h2>
-<p class="muted">The real places your packages go. Add each one once; every jigged address on your profiles and order emails is then tied to its base: by rule when it has the base's ZIP and house number, by the AI when it's less clear, or by you below (your pick always wins). Shipping and Drops open on a list by base address.</p>
+<p class="muted intro">The real places your packages go. Add each one once; every jigged address on your profiles and order emails is then tied to its base: by rule when it has the base's ZIP and house number, by the AI when it's less clear, or by you below (your pick always wins). Shipping and Drops open on a list by base address.</p>
 <div class="bgrid">
 <form method="post" action="/bases" class="panel bform"><h3>{{"Change " ~ editing.name if editing else "Add a base address"}}</h3>
 {% if editing %}<input type="hidden" name="id" value="{{editing.id}}">{% endif %}

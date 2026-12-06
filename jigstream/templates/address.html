@@ -3,7 +3,7 @@
 {% else %}
 <p><a href="javascript:history.back()">← Back</a></p>
 <h2 style="margin:6px 0" data-private>{{r.label}}</h2>
-<p class="muted">Everything at this address, whatever the jig: the profiles that ship here, the checkouts sent here and the order emails that shipped here. Click a profile or checkout to go further.</p>
+<p class="muted intro">Everything at this address, whatever the jig: the profiles that ship here, the checkouts sent here and the order emails that shipped here. Click a profile or checkout to go further.</p>
 {% set dq = "/drop?by=address&name=" ~ r.label|urlencode %}
 <div class="stats"><a class="card" href="#a-profiles">Profiles <b>{{r.profiles|length}}</b></a><a class="card" href="{{dq}}">Checkouts <b>{{r.tally.tries}}</b></a>
 <a class="card ok" href="{{dq}}&only=confirmed">Real <b>{{r.tally.real}}</b></a><a class="card bad" href="{{dq}}&only=cancelled">Cancelled <b>{{r.tally.cancelled}}</b></a>

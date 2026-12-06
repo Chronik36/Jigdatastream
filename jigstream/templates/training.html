@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block body %}
 <p><a href="/training">← All tasks</a></p>
 <h2>Email reader</h2>
-<p class="muted">Emails you labelled on the Inbox page or found after you corrected an order's status. Rows with a corrected answer are used as
+<p class="muted intro">Emails you labelled on the Inbox page or found after you corrected an order's status. Rows with a corrected answer are used as
 examples ({{in_prompt}} shown to the model before each email{% if not config.use_examples %}, but that's switched off on Setup{% endif %}).
 Delete any that are wrong.</p>
 {% if config.llm_adapter %}<div class="banner"><span>New emails are read by your trained email reader on {{config.llm_model.split('/')[-1]}}.</span><span style="flex:1"></span>

@@ -20,7 +20,7 @@
 @media (max-width:900px){.ibox{grid-template-columns:1fr}.reader{position:static;max-height:none}}
 </style>
 <h2>Inbox</h2>
-<p class="muted">Your mail, read straight from Gmail (nothing is changed there). Tick emails and label them, or open one and label it.
+<p class="muted intro">Your mail, read straight from Gmail (nothing is changed there). Tick emails and label them, or open one and label it.
 The AI re-reads each labelled email and learns what it should have found; the label is applied to your Orders and Expenses too.</p>
 {% if not configured %}<div class="flash">No Gmail inbox connected yet. <a href="/setup">Add one on the Setup page</a>.</div>{% endif %}
 <div class="chips">{% for name in filters %}<a class="chip{{' on' if filt == name and not q}}" href="/inbox?f={{name|urlencode}}">{{name}}</a>{% endfor %}

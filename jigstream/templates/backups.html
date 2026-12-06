@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block body %}
 <p><a href="/setup">← Setup</a></p>
 <h2 style="margin:6px 0">Backups</h2>
-<p class="muted">A backup holds everything BotTrack keeps: orders, expenses, profiles, cards, proxies, training, your settings and
+<p class="muted intro">A backup holds everything BotTrack keeps: orders, expenses, profiles, cards, proxies, training, your settings and
 Gmail connections. It's saved as one locked file in <b data-private>{{where}}</b>, outside BotTrack's own folder, so it survives if
 BotTrack is removed. To get everything back, on this computer or a new one, restore that file below.</p>
 {% if not on %}<section class="panel" style="margin:14px 0">

@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block body %}
 <h2>Logs &amp; ideas</h2>
-<p class="muted">Logs, provider ideas, training packs, shared steps and access requests people send from their BotTrack, newest first, from your inboxes. Tap one to read it. Nothing here changes BotTrack by itself.</p>
+<p class="muted intro">Logs, provider ideas, training packs, shared steps and access requests people send from their BotTrack, newest first, from your inboxes. Tap one to read it. Nothing here changes BotTrack by itself.</p>
 <div class="dmchips"><a class="pill{{' s-shipped' if not show}}" href="/developer/mail">All</a>
 {% for k, label, _ in kinds %}<a class="pill{{' s-shipped' if show == k}}" href="/developer/mail?kind={{k}}">{{label}}{% if counts.get(k) %} · {{counts[k]}}{% endif %}</a>{% endfor %}</div>
 {% for e in errors %}<p class="muted">Couldn't look in {{e}}</p>{% endfor %}

@@ -19,7 +19,7 @@
 td.num{white-space:nowrap;font-variant-numeric:tabular-nums}.mk-show{margin:-8px 0 14px}
 </style>
 <h2>Market value</h2>
-<p class="muted" style="margin-top:-8px">What everything you bought and haven't sold resells for today, what you'd make over what you paid, and where it's heading. The local AI only works out what each product is and which listing matches it; every price comes from PriceCharting, TCGplayer, eBay sold listings, your own Tradepost payouts, a listing you linked, or you. Wrong match? Open the fix panel: say it's the wrong product, pick another result, or paste the right listing, and the AI learns from it.</p>
+<p class="muted intro" style="margin-top:-8px">What everything you bought and haven't sold resells for today, what you'd make over what you paid, and where it's heading. The local AI only works out what each product is and which listing matches it; every price comes from PriceCharting, TCGplayer, eBay sold listings, your own Tradepost payouts, a listing you linked, or you. Wrong match? Open the fix panel: say it's the wrong product, pick another result, or paste the right listing, and the AI learns from it.</p>
 
 <div class="mk-run" id="mkrun">
   {% if state.running %}<span>Looking up prices… <b>{{state.done}}</b> of {{state.total}}{% if state.current %} · {{state.current|truncate(50)}}{% endif %}</span>
