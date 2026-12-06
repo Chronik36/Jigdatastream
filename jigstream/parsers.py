@@ -152,9 +152,27 @@ def _pick(fields, key):
     return ""
 
 
+# A bot's raffle "Win Check" (Polar: Mode "Win Check", Draw "Won") only says whether an account won a drawing.
+# It's not a checkout, so it never goes on Drops: a win goes to Raffle wins, anything else is dropped.
+WIN_CHECK_MODE = re.compile(r"win\s*-?\s*check", re.I)
+WON = re.compile(r"\b(won|winner|selected)\b", re.I)
+NOT_WON = re.compile(r"\b(not\s+(won|selected)|lost|lose|no\s+win|didn'?t\s+win)\b", re.I)
+
+
+def win_check(embed, fields=None):
+    """(is it a raffle win check, did the account win) for one embed."""
+    fields = flatten_embed(embed) if fields is None else fields
+    draw = fields.get("draw") or fields.get("drawing") or fields.get("draw result") or fields.get("raffle") or ""
+    if not (WIN_CHECK_MODE.search(fields.get("mode", "")) or draw):
+        return False, False
+    said = draw or f"{embed.get('title', '')} {embed.get('description', '')}"
+    return True, bool(WON.search(said)) and not NOT_WON.search(said)
+
+
 def parse_embed(payload, embed):
     fields = flatten_embed(embed)
     rec = {k: _pick(fields, k) for k in ALIASES}
+    rec["win_check"], rec["won"] = win_check(embed, fields)
     rec["bot"] = detect_bot(payload, embed)
     rec["status"] = classify(embed, rec["bot"])
     if not rec["product"]:
@@ -248,6 +266,11 @@ def ingest(con, text):
     from . import webtrain
     n, teach = 0, webtrain.Rules(con)
     for r in parse_text(text):
+        if r["win_check"]:  # a raffle win check, never a checkout: wins go to Raffle wins, the rest nowhere
+            if r["won"]:
+                from . import rafflewins
+                n += rafflewins.save_webhook_win(con, r)
+            continue
         if r["update"]:  # not a checkout: how an earlier one turned out
             n += con.execute(UPDATE_SQL, r).rowcount
             continue
