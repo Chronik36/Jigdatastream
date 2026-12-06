@@ -514,6 +514,7 @@ def take_win_checks(con):
     except Exception:
         return 0, 0
     added = removed = 0
+    declines = 0
     for row in stored:
         try:
             raw = json.loads(row["raw"] or "{}")
@@ -527,6 +528,7 @@ def take_win_checks(con):
             continue
         if rec["won"]:
             added += save_webhook_win(con, rec)
+        declines += rec["status"] == "decline"
         for table in ("checkout_verdicts",):
             try:
                 con.execute(f"DELETE FROM {table} WHERE checkout_id = ?", (row["id"],))
@@ -534,9 +536,38 @@ def take_win_checks(con):
                 pass
         con.execute("DELETE FROM checkouts WHERE id = ?", (row["id"],))
         removed += 1
+    reopened = _undo_cancels(con) if declines else 0
     if removed:
-        logger.info("win checks: %d taken off Drops, %d kept as raffle wins", removed, added)  # counts only
+        logger.info("win checks: %d taken off Drops, %d kept as raffle wins, %d order(s) no longer cancelled by them",
+                    removed, added, reopened)  # counts only
     return added, removed
+
+
+def _undo_cancels(con):
+    """Orders cancelled only because of a bot decline that is gone now (a win check read as one): open again."""
+    from . import cancels
+    try:
+        gone = []
+        for o in con.execute("SELECT * FROM tracked_orders WHERE shipping_status = 'cancelled'"
+                             " AND COALESCE(status_manual, 0) = 0 AND COALESCE(cancel_why, '') <> ''").fetchall():
+            why = json.loads(o["cancel_why"] or "[]")
+            if why and all(str(w).endswith(" decline") for w in why):
+                gone.append(dict(o))
+        if not gone:
+            return 0
+        still = set()
+        for signals in (cancels._email_signals(con, gone), cancels._bot_signals(con, gone),
+                        cancels._card_signals(con, gone)):
+            still |= set(signals)
+    except Exception:
+        logger.exception("could not re-check cancels after taking win checks off Drops")
+        return 0
+    n = 0
+    for o in gone:
+        if o["id"] not in still:
+            con.execute("UPDATE tracked_orders SET shipping_status = 'ordered', cancel_why = NULL WHERE id = ?", (o["id"],))
+            n += 1
+    return n
 
 
 def tidy_win_checks(con):
