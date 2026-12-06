@@ -16,12 +16,15 @@ import logging
 import re
 import threading
 import time
+import json
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from email import policy
 from email.utils import parsedate_to_datetime
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import unquote
+from urllib.parse import unquote, urljoin
 
 from . import db
 from .mail import ADDRESS, _close, _parts, _quote, connect, folders, generic_search, html_to_text, is_gmail, original_recipients
@@ -111,19 +114,37 @@ def product_of(html, text):
         tcin = tcin or (TCIN.search(href).group(1) if TCIN.search(href) else "")
         slug = slug or (SLUG.search(href).group(1) if SLUG.search(href) else "")
     texts = [t for t in p.alts + [t for _, t in p.links] if t and not NOT_TITLE.match(t) and len(t) < 300]
+    return _title(short, texts, slug) + (tcin, shop_link(p.links, short))
+
+
+def _title(short, texts, slug):
     if short:
         for t in texts:
             if _same_start(short, t) and not ELLIPSIS.search(t):
-                return t, True, tcin
+                return t, True
         if slug and _same_start(short, _slug_title(slug)):
-            return _slug_title(slug), True, tcin
-        return ELLIPSIS.sub("…", short), False, tcin
+            return _slug_title(slug), True
+        return ELLIPSIS.sub("…", short), False
     full = [t for t in texts if not ELLIPSIS.search(t) and len(t.split()) >= 3]
     if full:
-        return max(full, key=len), True, tcin
+        return max(full, key=len), True
     if slug:
-        return _slug_title(slug), True, tcin
-    return "", False, tcin
+        return _slug_title(slug), True
+    return "", False
+
+
+SHOP = re.compile(r"\b(shop now|buy now|complete (your )?purchase|check ?out now|view item|view product)\b", re.I)
+NEVER_FOLLOW = re.compile(r"unsubscribe|optout|opt-out|preferences|privacy|manage|account|help|terms", re.I)
+
+
+def shop_link(links, short=""):
+    """The link to the product (Shop now, or the one on its picture or title); never unsubscribe or account links."""
+    picks = [h for h, t in links if SHOP.search(t)] + [h for h, t in links if short and t and _same_start(short, t + "x")]
+    picks += [h for h, t in links if short and t and ELLIPSIS.sub("", short).lower() in t.lower()]
+    for h in picks:
+        if h.startswith("https://") and not NEVER_FOLLOW.search(unquote(h)):
+            return h[:2000]
+    return ""
 
 
 def _central_offset(day):
@@ -193,7 +214,7 @@ def parse_win(raw, inbox=""):
             pass
     html, plain = _parts(msg)
     text = html_to_text(html) if html else (plain or "")
-    product, full, tcin = product_of(html, text)
+    product, full, tcin, link = product_of(html, text)
     name = GREETING.search(text)
     dl = DEADLINE.search(text)
     deadline_text = _clean(dl.group(1)) if dl else ""
@@ -202,7 +223,7 @@ def parse_win(raw, inbox=""):
     return {
         "message_id": str(msg["Message-ID"] or "").strip() or f"<{inbox}:{subject}:{msg['Date']}>",
         "account": account_of(msg), "inbox": inbox, "first_name": name.group(1).strip() if name else "",
-        "product": product, "product_full": int(full), "tcin": tcin,
+        "product": product, "product_full": int(full), "tcin": tcin, "shop_link": link,
         "line": line, "kind": kind, "type": " ".join(x for x in (line, kind) if x) or "Unknown",
         "deadline_text": deadline_text, "deadline": deadline.isoformat() if deadline else "",
         "received": received.isoformat() if received else "",
@@ -265,10 +286,20 @@ def setup(con):
             bought INTEGER NOT NULL DEFAULT 0, bought_at TEXT NOT NULL DEFAULT '', type_by_hand INTEGER NOT NULL DEFAULT 0
         );
     """)
+    have = {r[1] for r in con.execute("PRAGMA table_info(raffle_wins)")}
+    for col, decl in NEW_COLUMNS:
+        if col not in have:
+            con.execute(f"ALTER TABLE raffle_wins ADD COLUMN {col} {decl}")
+
+
+NEW_COLUMNS = [("shop_link", "TEXT NOT NULL DEFAULT ''"), ("product_by_hand", "INTEGER NOT NULL DEFAULT 0"),
+               ("order_id", "INTEGER"), ("order_number", "TEXT NOT NULL DEFAULT ''"),
+               ("order_status", "TEXT NOT NULL DEFAULT ''"), ("order_by_hand", "INTEGER NOT NULL DEFAULT 0"),
+               ("link_checked", "INTEGER NOT NULL DEFAULT 0")]
 
 
 def ensure(con):
-    db.setup_once(con, "raffle_wins", setup)
+    db.setup_once(con, "raffle_wins2", setup)
     return con
 
 
@@ -278,24 +309,48 @@ def save(con, wins):
     new = 0
     for w in wins:
         cur = con.execute("INSERT OR IGNORE INTO raffle_wins (message_id, account, inbox, first_name, product, product_full,"
-                          " tcin, line, kind, type, deadline_text, deadline, received) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          " tcin, line, kind, type, deadline_text, deadline, received, shop_link)"
+                          " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                           (w["message_id"], w["account"], w["inbox"], w["first_name"], w["product"], w["product_full"],
-                           w["tcin"], w["line"], w["kind"], w["type"], w["deadline_text"], w["deadline"], w["received"]))
+                           w["tcin"], w["line"], w["kind"], w["type"], w["deadline_text"], w["deadline"], w["received"],
+                           w.get("shop_link", "")))
         if cur.rowcount:
             new += 1
             continue
-        con.execute("UPDATE raffle_wins SET account=?, first_name=?, product=?, product_full=?, tcin=?, deadline_text=?,"
-                    " deadline=?, received=? WHERE message_id=?",
-                    (w["account"], w["first_name"], w["product"], w["product_full"], w["tcin"], w["deadline_text"],
-                     w["deadline"], w["received"], w["message_id"]))
-        con.execute("UPDATE raffle_wins SET line=?, kind=?, type=? WHERE message_id=? AND type_by_hand=0",
-                    (w["line"], w["kind"], w["type"], w["message_id"]))
+        con.execute("UPDATE raffle_wins SET account=?, first_name=?, deadline_text=?, deadline=?, received=?,"
+                    " shop_link=?, tcin=CASE WHEN ?<>'' THEN ? ELSE tcin END WHERE message_id=?",
+                    (w["account"], w["first_name"], w["deadline_text"], w["deadline"], w["received"],
+                     w.get("shop_link", ""), w["tcin"], w["tcin"], w["message_id"]))
+        # a full title (found here, from the order or by hand) is never swapped back for a cut-off one
+        con.execute("UPDATE raffle_wins SET product=?, product_full=? WHERE message_id=? AND product_by_hand=0"
+                    " AND (? = 1 OR product_full = 0)", (w["product"], w["product_full"], w["message_id"], w["product_full"]))
+        _retype(con, w["message_id"])
     return new
+
+
+def _retype(con, message_id=None):
+    """Product line/kind/type from the current title, except types you set by hand."""
+    q = "SELECT id, product FROM raffle_wins WHERE type_by_hand = 0" + (" AND message_id = ?" if message_id else "")
+    for r in con.execute(q, (message_id,) if message_id else ()).fetchall():
+        line, kind = product_type(r["product"])
+        con.execute("UPDATE raffle_wins SET line=?, kind=?, type=? WHERE id=?",
+                    (line, kind, " ".join(x for x in (line, kind) if x) or "Unknown", r["id"]))
+
+
+def set_title(con, win_id, title):
+    ensure(con)
+    title = _clean(title)[:300]
+    if title:
+        con.execute("UPDATE raffle_wins SET product=?, product_full=1, product_by_hand=1 WHERE id=?", (title, win_id))
+        _retype(con)
+
+
+CANCELLED = ("cancelled", "refunded", "returned")
 
 
 def status(row, now=None):
     """bought / due (deadline still ahead) / missed (deadline passed) / open (no deadline read)."""
-    if row["bought"]:
+    if row["bought"] or (row.get("order_id") and row.get("order_status") not in CANCELLED):
         return "bought"
     if not row["deadline"]:
         return "open"
@@ -324,18 +379,44 @@ def checkout_day(w):
     return (d.date().isoformat(), f"Purchase deadline {d:%a %b} {d.day}")
 
 
-def grouped(wins, by="date"):
-    """Sections of wins: by checkout day (soonest first), then account, then product type; or by account, then
-    type. Returns [(heading, [(subheading, {type: [win, ...]})])]."""
-    if by == "account":
-        sections = {"": {}}
+def product_key(title):
+    return " ".join(_words(ELLIPSIS.sub("", title or "")))
+
+
+def products(wins):
+    """{win id: product heading}: wins of the same product together, a cut-off title joining the full one it starts."""
+    titles = sorted({w["product"] for w in wins if w["product"]}, key=lambda t: -len(product_key(t)))
+    heads = {}
+    for t in titles:
+        k = product_key(t)
+        heads[t] = next((h for h in heads.values() if product_key(h).startswith(k)), t)
+    return {w["id"]: heads.get(w["product"], "Unknown product") for w in wins}
+
+
+def _soonest(ws):
+    return min((w["deadline"] or "9999" for w in ws), default="9999")
+
+
+def grouped(wins, by="product"):
+    """[(heading, note, [(subheading, [win, ...])])], wins inside sorted by deadline then account.
+    product: one section per product (soonest deadline first). date: per deadline day, then product.
+    account: per account, then product."""
+    heads = products(wins)
+    order = lambda ws: sorted(ws, key=lambda w: (w["deadline"] or "9999", w["account"]))
+    if by == "product":
+        sec = {}
         for w in wins:
-            sections[""].setdefault(w["account"] or "(no address)", {}).setdefault(w["type"], []).append(w)
-        return [("", list(sections[""].items()))]
-    days = {}
-    for w in sorted(wins, key=lambda w: checkout_day(w)[0]):
-        days.setdefault(checkout_day(w), {}).setdefault(w["account"] or "(no address)", {}).setdefault(w["type"], []).append(w)
-    return [(label, list(accounts.items())) for (_, label), accounts in days.items()]
+            sec.setdefault(heads[w["id"]], []).append(w)
+        return [(h, ws[0]["type"], [("", order(ws))]) for h, ws in sorted(sec.items(), key=lambda kv: (_soonest(kv[1]), kv[0]))]
+    sec = {}
+    for w in wins:
+        key = checkout_day(w) if by == "date" else (w["account"].lower(), w["account"] or "(no address)")
+        sec.setdefault(key, {}).setdefault(heads[w["id"]], []).append(w)
+    out = []
+    for (_, label), prods in sorted(sec.items(), key=lambda kv: kv[0][0]):
+        subs = sorted(prods.items(), key=lambda kv: (_soonest(kv[1]), kv[0]))
+        out.append((label, f"{sum(len(ws) for _, ws in subs)} win(s)", [(h, order(ws)) for h, ws in subs]))
+    return out
 
 
 def set_bought(con, win_id, bought=True):
@@ -350,7 +431,7 @@ def set_type(con, win_id, type_):
 
 
 COLUMNS = ["Account email", "First name", "Product type", "Product", "Deadline", "Received", "Bought", "Status",
-           "Target link"]
+           "Order #", "Target link"]
 
 
 def _when(iso):
@@ -365,7 +446,7 @@ def _when(iso):
 def table(wins):
     """Rows of the export (COLUMNS order)."""
     return [[w["account"], w["first_name"], w["type"], w["product"], w["deadline_text"] or _when(w["deadline"]),
-             _when(w["received"]), "Yes" if w["bought"] else "No", w["status"],
+             _when(w["received"]), "Yes" if w["status"] == "bought" else "No", w["status"], w.get("order_number") or "",
              f"https://www.target.com/p/-/A-{w['tcin']}" if w["tcin"] else ""] for w in wins]
 
 
@@ -376,6 +457,205 @@ def export(wins, sep=","):
     writer.writerow(COLUMNS)
     writer.writerows(table(wins))
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Matching wins to the order confirmation of the checkout
+
+def _words(text):
+    t = (text or "").lower().replace("é", "e")
+    t = re.sub(r"trading card game", "tcg", t)
+    return [w for w in re.split(r"[^a-z0-9]+", t) if w]
+
+
+def name_score(win_title, item_name):
+    """How well an order item's name fits a win's (maybe cut-off) title, 0..1."""
+    if not win_title or not item_name:
+        return 0.0
+    if _same_start(win_title, item_name) or _words(win_title) == _words(item_name):
+        return 1.0
+    short = _words(ELLIPSIS.sub("", win_title))
+    if ELLIPSIS.search(win_title) and short:
+        short = short[:-1]  # the last word is cut off ("Uno..." of "Unova")
+    if not short:
+        return 0.0
+    full = set(_words(item_name))
+    return sum(1 for w in short if w in full) / len(short)
+
+
+def _day(iso, days=0):
+    try:
+        return (datetime.fromisoformat(iso[:19]) + timedelta(days=days)).date().isoformat()
+    except ValueError:
+        return ""
+
+
+def match_orders(con):
+    """Link each win to the Target order you placed for it: an order sent to the same account, placed between the
+    win and a day after its deadline, holding the product. A matched win counts as bought (unless the order was
+    cancelled), and a cut-off title takes the order's full item name. Links you set or removed by hand stay."""
+    ensure(con)
+    try:
+        con.execute("SELECT recipient_email, items, retailer, shipping_status FROM tracked_orders LIMIT 0")
+    except Exception:
+        return 0
+    wins = con.execute("SELECT * FROM raffle_wins ORDER BY deadline, received").fetchall()
+    used = set()
+    for w in wins:
+        if w["order_by_hand"] and w["order_id"]:
+            used.add(w["order_id"])
+    matched = 0
+    for w in wins:
+        if w["order_by_hand"]:
+            if w["order_id"]:
+                o = con.execute("SELECT shipping_status, order_number FROM tracked_orders WHERE id = ?", (w["order_id"],)).fetchone()
+                if o:
+                    con.execute("UPDATE raffle_wins SET order_status=?, order_number=? WHERE id=?",
+                                (o["shipping_status"] or "", o["order_number"] or "", w["id"]))
+            continue
+        start = _day(w["received"], -1) if w["received"] else ""
+        end = _day(w["deadline"], 1) if w["deadline"] else (_day(w["received"], 8) if w["received"] else "")
+        best, best_score, best_name = None, 0.6, ""
+        for o in con.execute("SELECT id, order_number, order_date, last_email_date, items, shipping_status FROM tracked_orders"
+                             " WHERE lower(COALESCE(recipient_email, '')) = ? AND lower(COALESCE(retailer, '')) LIKE '%target%'",
+                             (w["account"].lower(),)).fetchall():
+            if o["id"] in used:
+                continue
+            placed = (o["order_date"] or o["last_email_date"] or "")[:10]
+            if placed and ((start and placed < start) or (end and placed > end)):
+                continue
+            try:
+                items = json.loads(o["items"] or "[]")
+            except ValueError:
+                items = []
+            for it in items:
+                name = (it.get("name") or "") if isinstance(it, dict) else str(it)
+                score = name_score(w["product"], name)
+                if score > best_score:
+                    best, best_score, best_name = o, score, name
+        if best is None:
+            if w["order_id"]:
+                con.execute("UPDATE raffle_wins SET order_id=NULL, order_number='', order_status='' WHERE id=?", (w["id"],))
+            continue
+        used.add(best["id"])
+        matched += 1
+        con.execute("UPDATE raffle_wins SET order_id=?, order_number=?, order_status=? WHERE id=?",
+                    (best["id"], best["order_number"] or "", best["shipping_status"] or "", w["id"]))
+        if not w["product_full"] and not w["product_by_hand"] and len(best_name) > len(ELLIPSIS.sub("", w["product"])):
+            con.execute("UPDATE raffle_wins SET product=?, product_full=1 WHERE id=?", (_clean(best_name)[:300], w["id"]))
+    _retype(con)
+    return matched
+
+
+def link_order(con, win_id, order_id):
+    """Set (order_id) or remove (None) a win's order by hand."""
+    ensure(con)
+    o = con.execute("SELECT order_number, shipping_status FROM tracked_orders WHERE id = ?", (order_id,)).fetchone() \
+        if order_id else None
+    con.execute("UPDATE raffle_wins SET order_id=?, order_number=?, order_status=?, order_by_hand=1 WHERE id=?",
+                (order_id if o else None, (o["order_number"] or "") if o else "", (o["shipping_status"] or "") if o else "",
+                 win_id))
+
+
+def order_choices(con, win_id):
+    """Target orders sent to a win's account, newest first, for picking its order by hand."""
+    w = con.execute("SELECT account FROM raffle_wins WHERE id = ?", (win_id,)).fetchone()
+    if not w:
+        return []
+    try:
+        rows_ = con.execute("SELECT id, order_number, order_date, items, shipping_status FROM tracked_orders"
+                            " WHERE lower(COALESCE(recipient_email, '')) = ? ORDER BY order_date DESC LIMIT 30",
+                            (w["account"].lower(),)).fetchall()
+    except Exception:
+        return []
+    out = []
+    for r in rows_:
+        try:
+            names = [(i.get("name") if isinstance(i, dict) else str(i)) for i in json.loads(r["items"] or "[]")]
+        except ValueError:
+            names = []
+        out.append({"id": r["id"], "order_number": r["order_number"] or "", "date": (r["order_date"] or "")[:10],
+                    "items": ", ".join(n for n in names if n)[:160], "status": r["shipping_status"] or ""})
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Full titles from the Shop now link
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+PRODUCT_URL = re.compile(r"https?://(?:www\.)?target\.com/p/([a-z0-9-]*)/?-/A-(\d{6,10})", re.I)
+PAGE_TITLE = re.compile(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"|<title[^>]*>([^<]+)</title>', re.I)
+
+
+def _get(url, timeout=10):
+    """(status, Location header, first 300 KB of the body) without following redirects."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
+    try:
+        with _opener.open(req, timeout=timeout) as r:
+            return r.status, "", r.read(300_000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Location") or "", ""
+
+
+def resolve_title(link, hops=8):
+    """(full title, TCIN) behind a Shop now link: follow its redirects (one at a time, no cookies) to the Target
+    product page; the title comes from that page, or from the words in its address."""
+    url = link
+    for _ in range(hops):
+        for u in (url, unquote(url), unquote(unquote(url))):
+            m = PRODUCT_URL.search(u)
+            if m:
+                slug, tcin = m.groups()
+                title = ""
+                try:
+                    code, _, body = _get(f"https://www.target.com/p/{slug or '-'}/-/A-{tcin}")
+                    t = PAGE_TITLE.search(body) if code == 200 else None
+                    title = _clean((t.group(1) or t.group(2)) if t else "")
+                    title = re.sub(r"\s*:\s*Target\s*$", "", title)
+                except (OSError, ValueError):
+                    pass
+                if not title or title.lower() in ("target", "target : expect more. pay less."):
+                    title = _slug_title(slug) if slug else ""
+                return title, tcin
+        try:
+            code, location, body = _get(url)
+        except (OSError, ValueError):
+            return "", ""
+        if 300 <= code < 400 and location:
+            url = urljoin(url, location)
+            continue
+        m = PRODUCT_URL.search(body or "") or re.search(r'url=([^"\'>\s]+)', body or "", re.I)
+        if not m:
+            return "", ""
+        url = m.group(0) if m.re is PRODUCT_URL else unescape(m.group(1))
+    return "", ""
+
+
+def fill_titles(con, pause=1.0):
+    """Look up the full title of wins still showing a cut-off one, once each. Returns how many were filled."""
+    ensure(con)
+    filled = 0
+    todo = con.execute("SELECT id, product, shop_link FROM raffle_wins WHERE product_full = 0 AND product_by_hand = 0"
+                       " AND link_checked = 0 AND shop_link <> ''").fetchall()
+    for n, w in enumerate(todo):
+        if n:
+            time.sleep(pause)
+        title, tcin = resolve_title(w["shop_link"])
+        con.execute("UPDATE raffle_wins SET link_checked = 1, tcin = CASE WHEN ? <> '' THEN ? ELSE tcin END WHERE id = ?",
+                    (tcin, tcin, w["id"]))
+        if title and (not w["product"] or name_score(w["product"], title) >= 0.6):
+            con.execute("UPDATE raffle_wins SET product = ?, product_full = 1 WHERE id = ?", (title[:300], w["id"]))
+            filled += 1
+    if filled:
+        _retype(con)
+    logger.info("raffle titles: %d of %d cut-off title(s) filled from Shop now links", filled, len(todo))
+    return filled
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -442,7 +722,12 @@ def _run(db_path, config, days):
         wins, problems = scan(config, days, on_inbox=lambda a: state.update(inbox=a))
         con = db.connect(db_path)
         new = save(con, wins)
-        state.update(done=f"Found {len(wins)} win(s), {new} new.", problems=problems)
+        state.update(done=f"Found {len(wins)} win(s), {new} new. Matching orders…", problems=problems)
+        match_orders(con)
+        state.update(inbox="the full product titles")
+        fill_titles(con)
+        matched = match_orders(con)
+        state.update(done=f"Found {len(wins)} win(s), {new} new; {matched} matched to an order.")
     except Exception as e:
         logger.exception("raffle scan failed")
         state.update(done="", problems=[str(e)])
@@ -465,10 +750,12 @@ def _blueprint():
     def page():
         show = request.args.get("show", "all")
         show = show if show in ("all", "tobuy", "due", "bought", "missed", "open") else "all"
-        everything = rows(con())
+        c = con()
+        match_orders(c)  # orders the sync found since the last visit
+        everything = rows(c)
         wins = [w for w in everything if show == "all" or w["status"] == show
                 or (show == "tobuy" and w["status"] in ("due", "open"))]
-        by = "account" if request.args.get("by") == "account" else "date"
+        by = request.args.get("by") if request.args.get("by") in ("date", "account") else "product"
         groups = grouped(wins, by)
         counts = {k: sum(1 for w in everything if w["status"] == k) for k in ("due", "open", "bought", "missed")}
         counts["tobuy"] = counts["due"] + counts["open"]
@@ -499,6 +786,20 @@ def _blueprint():
     @bp.post("/raffles/<int:win_id>/type")
     def retype(win_id):
         set_type(con(), win_id, request.form.get("type", ""))
+        return jsonify(ok=True) if request.headers.get("X-Requested-With") else redirect(request.referrer or "/raffles")
+
+    @bp.post("/raffles/<int:win_id>/title")
+    def retitle(win_id):
+        set_title(con(), win_id, request.form.get("title", ""))
+        return jsonify(ok=True) if request.headers.get("X-Requested-With") else redirect(request.referrer or "/raffles")
+
+    @bp.get("/raffles/<int:win_id>/orders")
+    def orders_for(win_id):
+        return jsonify(orders=order_choices(con(), win_id))
+
+    @bp.post("/raffles/<int:win_id>/order")
+    def set_order(win_id):
+        link_order(con(), win_id, request.form.get("order_id", type=int))
         return jsonify(ok=True) if request.headers.get("X-Requested-With") else redirect(request.referrer or "/raffles")
 
     @bp.get("/raffles/export.csv")

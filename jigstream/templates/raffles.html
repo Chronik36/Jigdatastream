@@ -1,76 +1,84 @@
 {% extends "base.html" %}{% block body %}
 <style>
-.phead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}.phead h2{margin:0;flex:1}.phead form{margin:0}
-.rw-acct{margin:0 0 16px}.rw-acct h3{margin:0 0 8px;font-size:15px;word-break:break-all}
-.rw-type{margin:8px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
-.rw{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
-.rw .prod{flex:1 1 260px;min-width:0}.rw .prod b{font-weight:600}.rw .prod small{display:block;color:var(--muted)}
-.rw .when{font-size:13px;white-space:nowrap}.rw form{margin:0}
-.rw.due{border-color:var(--orange,#f59e0b);background:rgba(245,158,11,.08)}
-.rw.missed{border-color:var(--red,#ef4444);opacity:.8}.rw.bought{opacity:.55}
-.rw .tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
-.rw.due .tag{color:var(--orange,#f59e0b)}.rw.missed .tag{color:var(--red,#ef4444)}.rw.bought .tag{color:var(--green)}
-.rw label.b{display:flex;gap:6px;align-items:center;font-size:13px;white-space:nowrap;cursor:pointer}
-.rw .ty{font-size:12px;padding:2px 6px;max-width:190px;margin:0}
-.rw-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 16px}.rw-tools form{margin:0}
-.rw-by{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 12px;font-size:13px}
+.phead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.phead h2{margin:0;flex:1}.phead form{margin:0}
+.rw-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 14px}.rw-tools form{margin:0}
+.rw-by{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px}
 .rw-by a{padding:4px 12px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted)}.rw-by a.on{color:var(--accent);background:var(--accent-soft)}
-.rw-day{margin:18px 0 8px;font-size:17px}
-.timer{font-variant-numeric:tabular-nums;font-weight:700;font-size:14px;padding:3px 10px;border-radius:8px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
-.timer.soon{background:rgba(245,158,11,.15);color:var(--orange,#f59e0b)}.timer.urgent{background:rgba(239,68,68,.15);color:var(--red,#ef4444)}
-.timer.over{background:none;color:var(--muted);font-weight:400}
+.rw-sec{margin:0 0 14px;padding:0;overflow:hidden}
+.rw-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.rw-head h3{margin:0;font-size:15px;flex:1 1 260px;min-width:0}.rw-head .chip{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.rw-head .n{font-size:12px;color:var(--muted)}
+.rw-sub{padding:8px 14px 2px;font-size:12px;font-weight:600;color:var(--muted)}
+.rw{display:grid;grid-template-columns:auto minmax(0,1.4fr) minmax(0,1fr) auto auto;align-items:center;gap:6px 12px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.rw:last-child{border-bottom:0}
+.rw .who{min-width:0}.rw .who b{font-weight:600;word-break:break-all}.rw .who small,.rw .what small{display:block;color:var(--muted)}
+.rw .what{min-width:0}
+.rw.bought{opacity:.55}.rw.missed .timer{color:var(--red,#ef4444)}
+.rw .chk{width:18px;height:18px;margin:0;cursor:pointer}
+.order{font-size:12px;padding:3px 9px;border-radius:8px;border:1px solid var(--line-2);white-space:nowrap;color:var(--muted)}
+.order.ok{border-color:var(--green);color:var(--green)}.order.bad{border-color:var(--red,#ef4444);color:var(--red,#ef4444)}
+.timer{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;color:var(--accent)}
+.timer.soon{color:var(--orange,#f59e0b)}.timer.urgent{color:var(--red,#ef4444)}.timer.over{color:var(--muted);font-weight:400}
+.more{background:none;border:0;padding:2px 6px;font-size:18px;line-height:1;color:var(--muted);cursor:pointer}
+@media (max-width:760px){.rw{grid-template-columns:auto minmax(0,1fr) auto}.rw .what{grid-column:2/4}.rw .ordc{grid-column:2/3}}
+dialog.rwd{width:min(560px,94vw)}dialog.rwd form{margin:0}dialog.rwd label{display:grid;gap:4px;margin:0 0 10px;font-weight:600}
+dialog.rwd input[type=text]{margin:0;width:100%}.rwd .ol{display:grid;gap:6px;margin:6px 0 10px}
+.rwd .ol button{text-align:left;font-size:12px;padding:6px 10px;background:none;border:1px solid var(--line-2);color:inherit}
 textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
 </style>
 <div class="phead"><h2>Target raffle wins</h2>
 <form method="post" action="/raffles/scan"><button {{'disabled' if state.running or not inboxes}}>{{ 'Scanning…' if state.running else 'Scan my inboxes' }}</button></form></div>
-<p class="muted">Finds every “You were selected in the drawing!” email from Target in your inboxes (All Mail, the Raffle Wins label and Spam),
-and lists the wins by the account they were sent to, then by product. Tick <b>Bought</b> once you've checked out, so the ones still to buy stand out before their deadline.</p>
+<p class="muted">Every “You were selected in the drawing!” email from Target in your inboxes (All Mail, the Raffle Wins label and Spam). When the Target order
+confirmation for a win comes in (same account, same product), it's linked here and the win counts as bought.</p>
 {% if not inboxes %}<p class="bad">Add an inbox in <a href="/setup">Setup</a> first.</p>{% endif %}
 {% if state.running %}<p id="rw-run" class="muted">Reading {{state.inbox or "your inboxes"}}…</p>{% elif state.done %}<p class="muted">{{state.done}}</p>{% endif %}
 {% for p in state.problems %}<p class="bad">{{p}}</p>{% endfor %}
 
 <div class="stats">
-<a class="card{{' on' if show == 'all'}}" href="/raffles">Wins <b>{{total}}</b></a>
-<a class="card{{' bad' if counts.tobuy}}{{' on' if show == 'tobuy'}}" href="/raffles?show=tobuy">Still to buy <b>{{counts.tobuy}}</b></a>
-<a class="card ok{{' on' if show == 'bought'}}" href="/raffles?show=bought">Bought <b>{{counts.bought}}</b></a>
-<a class="card{{' on' if show == 'missed'}}" href="/raffles?show=missed">Missed <b>{{counts.missed}}</b></a>
-<a class="card" href="/raffles">Accounts <b>{{accounts}}</b></a></div>
+<a class="card{{' on' if show == 'all'}}" href="/raffles?by={{by}}">Wins <b>{{total}}</b></a>
+<a class="card{{' bad' if counts.tobuy}}{{' on' if show == 'tobuy'}}" href="/raffles?show=tobuy&by={{by}}">Still to buy <b>{{counts.tobuy}}</b></a>
+<a class="card ok{{' on' if show == 'bought'}}" href="/raffles?show=bought&by={{by}}">Bought <b>{{counts.bought}}</b></a>
+<a class="card{{' on' if show == 'missed'}}" href="/raffles?show=missed&by={{by}}">Missed <b>{{counts.missed}}</b></a>
+<a class="card" href="/raffles?by=account">Accounts <b>{{accounts}}</b></a></div>
 
 <div class="rw-tools">
+<div class="rw-by">Group by
+<a href="/raffles?show={{show}}" class="{{'on' if by == 'product'}}">Product</a>
+<a href="/raffles?show={{show}}&by=date" class="{{'on' if by == 'date'}}">Purchase deadline</a>
+<a href="/raffles?show={{show}}&by=account" class="{{'on' if by == 'account'}}">Account</a></div>
+<span style="flex:1"></span>
 <a class="button" href="/raffles/export.csv?show={{show}}">Export CSV</a>
 <button type="button" id="rw-copy">Copy for Google Sheets</button>
 <textarea class="tsv" id="rw-tsv" readonly>{{tsv}}</textarea>
-{% if soonest %}<span class="muted">Next deadline: <b data-when="{{soonest}}"></b></span>{% endif %}
 </div>
 
-<div class="rw-by">Group: <a href="/raffles?show={{show}}" class="{{'on' if by == 'date'}}">By checkout date</a>
-<a href="/raffles?show={{show}}&by=account" class="{{'on' if by == 'account'}}">By account</a></div>
-{% if not total or not groups or not groups[0][1] %}<p class="muted">{{ 'No wins found yet. Press Scan my inboxes.' if not total else 'Nothing here.' }}</p>{% endif %}
-{% for day, accts in groups %}{% if day %}<h3 class="rw-day">{{day}} </h3>{% endif %}
-{% for account, types in accts %}<div class="panel rw-acct">
-<h3>{{account}}</h3>
-{% for type, wins in types.items() %}<div class="rw-type">{{type}} · {{wins|length}}</div>
-{% for w in wins %}<div class="rw {{w.status}}" data-id="{{w.id}}">
-  <div class="prod"><b>{% if w.tcin %}<a href="https://www.target.com/p/-/A-{{w.tcin}}" target="_blank" rel="noopener">{{w.product or "Unknown product"}}</a>{% else %}{{w.product or "Unknown product"}}{% endif %}</b>
-    <small>{{ "Hi, " ~ w.first_name if w.first_name }}{% if w.received %} · won {{w.received[:10]}}{% endif %}{% if not w.product_full and w.product %} · title cut short in the email{% endif %}</small></div>
-  <span class="when">{% if w.deadline %}until <b data-when="{{w.deadline}}">{{w.deadline_text}}</b>{% else %}{{w.deadline_text or "no deadline read"}}{% endif %}</span>
-  {% if w.deadline and w.status != "bought" %}<span class="timer" data-left="{{w.deadline}}"></span>{% endif %}
-  <span class="tag">{{ {"due": "To buy", "open": "To buy", "bought": "Bought", "missed": "Missed"}[w.status] }}</span>
-  <form method="post" action="/raffles/{{w.id}}/type" class="rw-typef"><input class="ty" name="type" value="{{w.type}}" title="Product type: change it and press Enter"></form>
-  <form method="post" action="/raffles/{{w.id}}/bought"><input type="hidden" name="bought" value="{{0 if w.bought else 1}}">
-    <label class="b"><input type="checkbox" {{'checked' if w.bought}} onchange="this.form.submit()"> Bought</label></form>
+{% if not groups %}<p class="muted">{{ 'No wins found yet. Press Scan my inboxes.' if not total else 'Nothing here.' }}</p>{% endif %}
+{% for head, note, subs in groups %}<div class="panel rw-sec">
+<div class="rw-head"><h3>{{head}}</h3>{% if by == 'product' %}<span class="chip">{{note}}</span>{% set ws = subs[0][1] %}
+<span class="n">{{ws|length}} win{{'s' if ws|length != 1}} · {{ ws|selectattr('status', 'equalto', 'bought')|list|length }} bought</span>{% else %}<span class="n">{{note}}</span>{% endif %}</div>
+{% for sub, wins in subs %}{% if sub %}<div class="rw-sub">{{sub}}</div>{% endif %}
+{% for w in wins %}<div class="rw {{w.status}}" data-id="{{w.id}}" data-title="{{w.product}}" data-type="{{w.type}}">
+  <form method="post" action="/raffles/{{w.id}}/bought" style="margin:0"><input type="hidden" name="bought" value="{{0 if w.bought else 1}}">
+    <input class="chk" type="checkbox" title="{{ 'Bought: the order confirmation is linked' if w.order_id and not w.bought and w.status == 'bought' else 'Bought' }}" {{'checked' if w.status == 'bought'}} {{'disabled' if w.order_id and not w.bought and w.status == 'bought'}} onchange="this.form.submit()"></form>
+  <div class="who"><b>{{w.account or "(no address)"}}</b><small>{{ "Hi, " ~ w.first_name if w.first_name }}{% if w.received %} · won {{w.received[:10]}}{% endif %}</small></div>
+  <div class="what">{% if by != 'product' or not w.product_full %}{% if w.tcin %}<a href="https://www.target.com/p/-/A-{{w.tcin}}" target="_blank" rel="noopener">{{w.product or "Unknown product"}}</a>{% else %}{{w.product or "Unknown product"}}{% endif %}{% if not w.product_full %}<small>Title cut short: tap ⋯ to fix</small>{% endif %}{% endif %}
+    {% if w.deadline and w.status != "bought" %}<span class="timer" data-left="{{w.deadline}}"></span>{% elif w.status == "bought" %}<small>Bought</small>{% else %}<small>{{w.deadline_text or "No deadline read"}}</small>{% endif %}</div>
+  <div class="ordc">{% if w.order_id %}<a class="order {{'bad' if w.order_status in ('cancelled', 'refunded', 'returned') else 'ok'}}" href="/orders?q={{w.order_number|urlencode}}&day=all" title="The order confirmation for this win">Order {{w.order_number or "found"}}{% if w.order_status %} · {{w.order_status|replace('_', ' ')}}{% endif %}</a>
+    {% else %}<span class="order" title="No Target order confirmation sent to this account matches this product yet">No order yet</span>{% endif %}</div>
+  <button type="button" class="more" title="Fix title, type or order" data-edit="{{w.id}}">⋯</button>
 </div>{% endfor %}{% endfor %}
-</div>{% endfor %}{% endfor %}
+</div>{% endfor %}
+
+<dialog class="rwd" id="rw-dlg"><div style="padding:16px 20px">
+<h3 style="margin:0 0 12px">Fix this win</h3>
+<label>Product title<input type="text" id="rw-title"></label>
+<label>Product type<input type="text" id="rw-type"></label>
+<div><b>Order</b><div class="ol" id="rw-orders"><span class="muted">Loading…</span></div></div>
+<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="rw-cancel" class="ghost">Cancel</button><button type="button" id="rw-save">Save</button></div>
+</div></dialog>
 
 <script>
 (function(){
-  var now = Date.now();
-  document.querySelectorAll("[data-when]").forEach(function(el){
-    var t = new Date(el.dataset.when), left = t - now, h = Math.round(left / 36e5);
-    var txt = t.toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
-    if (left > 0) txt += h < 48 ? " (" + (h < 1 ? "under 1 h" : h + " h") + " left)" : " (" + Math.round(h / 24) + " days left)";
-    el.textContent = txt;
-  });
   function tick(){
     var t = Date.now();
     document.querySelectorAll("[data-left]").forEach(function(el){
@@ -83,6 +91,43 @@ and lists the wins by the account they were sent to, then by product. Tick <b>Bo
     });
   }
   tick(); setInterval(tick, 1000);
+
+  var dlg = document.getElementById("rw-dlg"), cur = null, orig = {};
+  function post(url, data){
+    var f = new FormData(); Object.keys(data).forEach(function(k){ f.append(k, data[k]); });
+    return fetch(url, {method: "POST", body: f, headers: {"X-Requested-With": "fetch"}});
+  }
+  document.querySelectorAll("[data-edit]").forEach(function(b){
+    b.onclick = function(){
+      var row = b.closest(".rw"); cur = b.dataset.edit;
+      orig = {title: row.dataset.title, type: row.dataset.type};
+      document.getElementById("rw-title").value = orig.title;
+      document.getElementById("rw-type").value = orig.type;
+      var box = document.getElementById("rw-orders"); box.innerHTML = '<span class="muted">Loading…</span>';
+      dlg.showModal();
+      fetch("/raffles/" + cur + "/orders").then(function(r){ return r.json(); }).then(function(d){
+        box.innerHTML = "";
+        d.orders.forEach(function(o){
+          var x = document.createElement("button"); x.type = "button";
+          x.textContent = "Order " + (o.order_number || "?") + " · " + o.date + " · " + (o.status || "") + (o.items ? " · " + o.items : "");
+          x.onclick = function(){ post("/raffles/" + cur + "/order", {order_id: o.id}).then(function(){ location.reload(); }); };
+          box.appendChild(x);
+        });
+        if (!d.orders.length) { var p = document.createElement("span"); p.className = "muted"; p.textContent = "No Target orders sent to this account yet."; box.appendChild(p); }
+        var none = document.createElement("button"); none.type = "button"; none.textContent = "None of these (unlink)";
+        none.onclick = function(){ post("/raffles/" + cur + "/order", {order_id: ""}).then(function(){ location.reload(); }); };
+        box.appendChild(none);
+      });
+    };
+  });
+  document.getElementById("rw-cancel").onclick = function(){ dlg.close(); };
+  document.getElementById("rw-save").onclick = function(){
+    var t = document.getElementById("rw-title").value.trim(), ty = document.getElementById("rw-type").value.trim(), jobs = [];
+    if (t && t !== orig.title) jobs.push(post("/raffles/" + cur + "/title", {title: t}));
+    if (ty && ty !== orig.type) jobs.push(post("/raffles/" + cur + "/type", {type: ty}));
+    Promise.all(jobs).then(function(){ location.reload(); });
+  };
+
   var copy = document.getElementById("rw-copy");
   copy.onclick = function(){
     var box = document.getElementById("rw-tsv"), text = box.value;
