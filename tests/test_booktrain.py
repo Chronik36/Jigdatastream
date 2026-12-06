@@ -94,9 +94,9 @@ def test_learn_needs_one_label_seen_enough():
 def test_check_reports_agreement():
     emails, _ = booktrain.emails_and_cancels({"Raw": sheet_rows()})
     rows, t = booktrain.check(emails)
-    assert t["cancels"] == 4 and t["cancels_caught"] == 4 and t["false_cancels"] == 1
-    # BotTrack reads "canceled an item" as a cancel; the sheet calls it partial, so it shows up as a disagreement.
-    assert t["disagree"] == 1 and not rows[0]["agree"] and rows[0]["sheet"] == "partial"
+    assert t["cancels"] == 4 and t["cancels_caught"] == 4 and t["false_cancels"] == 0
+    # "canceled an item" keeps the order, as the sheet's partial cancel does.
+    assert t["disagree"] == 0
 
 
 def mail(mid, subject, date, sender=STORE):

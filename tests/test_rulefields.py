@@ -202,11 +202,12 @@ def test_store_footer_address_is_not_the_ship_to():
 
 # ---------------------------------------------------------------- cancels
 
-def test_item_cancel_is_items_and_still_cancels_a_one_item_order():
+def test_item_cancel_is_items_and_keeps_the_order():
     body = "Order #555000111224321\nYour item has been canceled\nAs you requested, we have canceled the item below."
     e = mail("You've successfully canceled an item from your order ending in 4321.", body)
     assert rulefields.read(e)["cancel"] == "items"
-    assert cancel_signal(e) == "cancelled"
+    assert cancel_signal(e) is None  # jacob: one item cancelled keeps it an order
+    assert cancel_signal(mail("You've successfully canceled an item from your order ending in 4321.", "")) is None
 
 
 def test_item_cancel_with_rest_of_order_coming_is_not_a_cancelled_order():
