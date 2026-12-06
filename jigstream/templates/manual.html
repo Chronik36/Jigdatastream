@@ -584,7 +584,8 @@ The win then shows its order and counts as bought. A cancelled order puts it bac
 <li>Titles Target cuts short (“Pokémon Trading Card Game: Uno…”) are filled in from the matched order, or from the Target page behind the email's Shop now link.
 Cards leave off the “Pokémon Trading Card Game:” start; the full title is in the win's details and the export.</li>
 <li>Bot win checks (Polar's Mode “Win Check” webhooks) never go on Drops. One that says Draw “Won” is added here as a win for that
-account's email, unless Target's own email already listed it; any other win check is ignored. When the bot then checks the win out,
+account's email only when Target's own email for that win wasn't found (if the email turns up later, the email's win replaces it,
+keeping its Bought tick); until then it takes the purchase deadline Target gave the drawing's other winners. Any other win check is ignored. When the bot then checks the win out,
 its Successful Checkout links to the win and it counts as bought.</li>
 <li>The <span class="ui">Group by</span> menu switches between By product, By deadline and By account. <span class="ui">⋯</span> holds
 <span class="ui">Export CSV</span> and <span class="ui">Copy for Google Sheets</span>.</li>
