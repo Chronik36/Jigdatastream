@@ -380,7 +380,8 @@ def checkout_day(w):
     if not w["deadline"]:
         return ("9999", "No deadline read")
     d = datetime.fromisoformat(w["deadline"])
-    return (d.date().isoformat(), f"Purchase deadline {d:%a %b} {d.day}")
+    year = "" if d.year == datetime.now().year else f", {d.year}"
+    return (d.date().isoformat(), f"Purchase deadline {d:%a %b} {d.day}{year}")
 
 
 def product_key(title):
@@ -406,12 +407,15 @@ def grouped(wins, by="product"):
     product: one section per product (soonest deadline first). date: per deadline day, then product.
     account: per account, then product."""
     heads = products(wins)
-    order = lambda ws: sorted(ws, key=lambda w: (w["deadline"] or "9999", w["account"]))
+    rank = {"due": 0, "open": 0, "bought": 1, "missed": 2}
+    order = lambda ws: sorted(ws, key=lambda w: (rank.get(w.get("status"), 0), w["deadline"] or "9999", w["account"]))
     if by == "product":
         sec = {}
         for w in wins:
             sec.setdefault(heads[w["id"]], []).append(w)
-        return [(h, ws[0]["type"], [("", order(ws))]) for h, ws in sorted(sec.items(), key=lambda kv: (_soonest(kv[1]), kv[0]))]
+        first = lambda ws: (min((rank.get(w.get("status"), 0) for w in ws), default=0),
+                            _soonest([w for w in ws if w.get("status") in ("due", "open")] or ws))
+        return [(h, ws[0]["type"], [("", order(ws))]) for h, ws in sorted(sec.items(), key=lambda kv: (first(kv[1]), kv[0]))]
     sec = {}
     for w in wins:
         key = checkout_day(w) if by == "date" else (w["account"].lower(), w["account"] or "(no address)")
@@ -421,6 +425,29 @@ def grouped(wins, by="product"):
         subs = sorted(prods.items(), key=lambda kv: (_soonest(kv[1]), kv[0]))
         out.append((label, f"{sum(len(ws) for _, ws in subs)} win(s)", [(h, order(ws)) for h, ws in subs]))
     return out
+
+
+# What a win's card opens to (everything that isn't product, date and status).
+SHEET_FIELDS = ("id", "product", "product_full", "type", "account", "first_name", "received", "deadline", "deadline_text",
+                "status", "bought", "order_id", "order_number", "order_status", "checkout_id", "checkout_bot", "tcin",
+                "inbox")
+
+
+def short_title(title):
+    """A title without the "Pokémon Trading Card Game:" every one of them starts with, for compact cards."""
+    return _PREFIX.sub("", title or "").strip() or (title or "")
+
+
+def summary(wins):
+    """(status, soonest deadline, words) for a product card: to buy wins first, then all bought, then missed."""
+    tobuy = [w for w in wins if w["status"] in ("due", "open")]
+    if tobuy:
+        due = sorted(w["deadline"] for w in tobuy if w["deadline"])
+        return "tobuy", (due[0] if due else ""), f"{len(tobuy)} to buy"
+    if all(w["status"] == "bought" for w in wins):
+        return "bought", "", "Bought" if len(wins) == 1 else f"All {len(wins)} bought"
+    bought = sum(1 for w in wins if w["status"] == "bought")
+    return "missed", "", f"{bought} bought · {len(wins) - bought} missed" if bought else "Missed"
 
 
 def set_bought(con, win_id, bought=True):
@@ -916,9 +943,11 @@ def _blueprint():
         counts = {k: sum(1 for w in everything if w["status"] == k) for k in ("due", "open", "bought", "missed")}
         counts["tobuy"] = counts["due"] + counts["open"]
         soonest = min((w["deadline"] for w in everything if w["status"] == "due"), default="")
+        info = {w["id"]: {k: w.get(k) for k in SHEET_FIELDS} for w in wins}
         return render_template("raffles.html", groups=groups, by=by, show=show, counts=counts, total=len(everything),
                                accounts=len({w["account"] for w in everything}), soonest=soonest, state=state,
-                               tsv=export(wins, "\t"), inboxes=len(Config.from_env().accounts), now=datetime.now(timezone.utc))
+                               tsv=export(wins, "\t"), inboxes=len(Config.from_env().accounts), info=info,
+                               summary=summary, short=short_title, now=datetime.now(timezone.utc))
 
     @bp.post("/raffles/scan")
     def start_scan():

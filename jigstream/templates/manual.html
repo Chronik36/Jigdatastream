@@ -569,18 +569,24 @@ alone for 15 minutes; BotTrack never tries to get around a block.</div>
 {% if "rafflewins.page" in pages %}<section id="raffles" data-title="Raffle wins">
 <h2>Raffle wins</h2>
 <div class="where">Sidebar → Bot tools → <b>Raffle wins</b></div>
-<p>Lists every Target “You were selected in the drawing!” email in your inboxes (All Mail, the Raffle Wins label and Spam), one card per product,
-with a row for each account that won it (the Hide My Email address in To), a live countdown to its purchase deadline, and its order.</p>
+<p>Lists every Target “You were selected in the drawing!” email in your inboxes (All Mail, the Raffle Wins label and Spam).
+Each product is one compact card: its name, the countdown to the soonest purchase deadline, and its status. Open a card for the accounts
+that won it; tap any win for everything else.</p>
 <ol class="steps">
-<li>Press <span class="ui">Scan my inboxes</span>. It reads the inboxes from Setup, read-only, and keeps what it found; scan again any time to add new wins.</li>
+<li>Press <span class="ui">Scan</span>. It reads the inboxes from Setup, read-only, and keeps what it found; scan again any time to add new wins.</li>
+<li>The chips on top filter the list: <span class="ui">To buy</span>, <span class="ui">Bought</span>, <span class="ui">Missed</span> or <span class="ui">All</span>.
+Wins still to buy are listed first.</li>
+<li>Tap a win to see its account, first name, product type, when it was won, the purchase deadline, its order and which inbox it came from.
+From there <span class="ui">Mark bought</span>, <span class="ui">Open on Target</span>, or <span class="ui">Fix title, type or order</span> (pick its order by hand or unlink a wrong one). Scans keep your choices.</li>
 <li>When you check out, Target's order confirmation is matched to the win: same account, same product, placed between the win and its deadline.
-The row then shows <span class="ui">Order #…</span> and counts as bought. A cancelled order puts the win back to Still to buy.</li>
-<li>Titles Target cuts short (“Pokémon Trading Card Game: Uno…”) are filled in from the matched order, or from the Target page behind the email's Shop now link.</li>
+The win then shows its order and counts as bought. A cancelled order puts it back to To buy.</li>
+<li>Titles Target cuts short (“Pokémon Trading Card Game: Uno…”) are filled in from the matched order, or from the Target page behind the email's Shop now link.
+Cards leave off the “Pokémon Trading Card Game:” start; the full title is in the win's details and the export.</li>
 <li>Bot win checks (Polar's Mode “Win Check” webhooks) never go on Drops. One that says Draw “Won” is added here as a win for that
 account's email, unless Target's own email already listed it; any other win check is ignored. When the bot then checks the win out,
 its Successful Checkout links to the win and it counts as bought.</li>
-<li><span class="ui">⋯</span> on a row fixes its title or product type, or picks its order by hand (or unlinks a wrong one). Scans keep your choices.</li>
-<li><span class="ui">Group by</span> switches between Product, Purchase deadline and Account. <span class="ui">Export CSV</span> and <span class="ui">Copy for Google Sheets</span> copy the list.</li>
+<li>The <span class="ui">Group by</span> menu switches between By product, By deadline and By account. <span class="ui">⋯</span> holds
+<span class="ui">Export CSV</span> and <span class="ui">Copy for Google Sheets</span>.</li>
 </ol>
 </section>{% endif %}
 
