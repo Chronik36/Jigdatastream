@@ -161,7 +161,7 @@ def label_emails(config, store, llm, picks, label, sale=None, what=None):
         try:
             email = open_email(config, row["account"], row["message_id"])
             if not email:
-                store.set_inbox_label(row, label, "not found in Gmail")
+                store.set_inbox_label(row, label, "not found in the inbox")
                 continue
             prompt = email_prompt(email, config.max_body_chars, platforms, words)
             raw, _ = extract_raw(llm, email, config.max_body_chars, examples, platforms, words)

@@ -18,8 +18,6 @@ Also here: Suggest a provider, which emails the developer a provider's site and 
 """
 import json
 import logging
-import ssl
-import smtplib
 import threading
 import time
 import urllib.error
@@ -793,9 +791,12 @@ def send_suggestion(fields, sender, password, version="", to=None, smtp=None):
                     + "\n".join(f"{k}: {v}" for k, v in fields.items() if v)
                     + f"\n\nBotTrack {version or 'unknown build'}")
     if smtp is None:
-        smtp = smtplib.SMTP_SSL(logs.SMTP_HOST, 465, context=ssl.create_default_context(), timeout=30)
+        from . import mailserver
+        from .config import Config
+        smtp = mailserver.open_smtp(Config.from_env(), sender)
     with smtp as s:
-        s.login(sender, password)
+        from .mailserver import smtp_login
+        smtp_login(s, sender, password)
         s.send_message(msg)
     return to
 

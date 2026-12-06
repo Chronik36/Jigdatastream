@@ -315,8 +315,6 @@ def shared_for(con, site_url, session, ttl):
 
 
 def send(pack, sender, password, version="", to=None, smtp=None):
-    import smtplib
-    import ssl
     from email.message import EmailMessage
     from .packs import developer
     to = to or developer()
@@ -331,9 +329,12 @@ def send(pack, sender, password, version="", to=None, smtp=None):
     msg.add_attachment(json.dumps(pack, indent=1).encode(), maintype="application", subtype="json",
                        filename="bottrack-shared-steps.json")
     if smtp is None:
-        smtp = smtplib.SMTP_SSL(logs.SMTP_HOST, 465, context=ssl.create_default_context(), timeout=30)
+        from . import mailserver
+        from .config import Config
+        smtp = mailserver.open_smtp(Config.from_env(), sender)
     with smtp as s:
-        s.login(sender, password)
+        from .mailserver import smtp_login
+        smtp_login(s, sender, password)
         s.send_message(msg)
     return to
 

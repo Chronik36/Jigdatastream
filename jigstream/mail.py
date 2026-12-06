@@ -1,4 +1,4 @@
-"""Fetch candidate order and receipt emails from Gmail over IMAP."""
+"""Fetch candidate order and receipt emails over IMAP, from Gmail or any other mail server."""
 
 import email
 import imaplib
@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from email import policy
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+
+from . import mailserver
 
 
 logger = logging.getLogger("jigstream.mail")
@@ -279,36 +281,266 @@ LOGIN_WAITS = (5, 15, 30)  # seconds to wait before signing in again when Gmail 
 
 
 def login(imap, address, password, waits=LOGIN_WAITS):
-    """Sign in, waiting and trying again when Gmail says the inbox already has too many connections open
-    (it allows 15 per account, shared with phones and mail apps). Other errors go straight back."""
+    """Sign in (with a password, or Sign in with Microsoft), waiting and trying again when the server says the
+    inbox already has too many connections open (Gmail allows 15 per account, shared with phones and mail apps).
+    Other errors go straight back."""
     for wait in (*waits, None):
         try:
-            return imap.login(address, password)
+            return mailserver.imap_login(imap, address, password)
         except imaplib.IMAP4.error as e:
             if wait is None or TOO_MANY not in str(e).lower():
                 raise
-            logger.warning("Gmail says %s has too many connections open; trying again in %ss", address, wait)
+            logger.warning("%s has too many connections open; trying again in %ss", address, wait)
             time.sleep(wait)
 
 
-def check_login(config, address, password):
-    """Try an IMAP login; return None if it works, else a message to show."""
+def connect(config, address, password, timeout=30, server=None):
+    """A signed-in, read-only-use IMAP connection to the inbox's own server. imap.bt_gmail says whether Gmail's
+    own search can be used. Raises RuntimeError (with the reason) when signing in fails."""
+    server = server or mailserver.server_for(config, address)
+    imap = mailserver.open_imap(server, timeout)
     try:
-        imap = imaplib.IMAP4_SSL(config.imap_host, timeout=20)
+        login(imap, address, password)
+    except imaplib.IMAP4.error as e:
+        _close(imap)
+        logger.error("login failed for %s on %s: %s", address, server.host, e)
+        raise RuntimeError(f"{server.label} login failed for {address}: check the password ({e})") from e
+    except Exception:
+        _close(imap)
+        raise
+    caps = {c.upper() if isinstance(c, str) else str(c).upper() for c in (getattr(imap, "capabilities", None) or ())}
+    imap.bt_gmail = "X-GM-EXT-1" in caps or mailserver.is_gmail_server(server)
+    imap.bt_server = server
+    return imap
+
+
+def is_gmail(imap):
+    return getattr(imap, "bt_gmail", True)
+
+
+def check_login(config, address, password, server=None):
+    """Try an IMAP login; return None if it works, else a message to show."""
+    server = server or mailserver.server_for(config, address)
+    try:
+        imap = mailserver.open_imap(server, timeout=20)
     except OSError as e:
-        return f"Could not reach Gmail: {e}"
+        return f"Could not reach {server.host}: {e}"
     try:
         login(imap, address, password)
         return None
     except imaplib.IMAP4.error as e:
-        logger.warning("login check failed for %s: %s", address, e)
-        return ("Gmail rejected that address and app password. Use a 16-letter app password "
-                "(not your normal password), and make sure 2-Step Verification is on.")
+        logger.warning("login check failed for %s on %s: %s", address, server.host, e)
+        if mailserver.is_gmail_server(server):
+            return ("Gmail rejected that address and app password. Use a 16-letter app password "
+                    "(not your normal password), and make sure 2-Step Verification is on.")
+        hint = mailserver.HELP.get(server.provider, ("the password or app password your provider gives for mail apps",))[0]
+        return f"{server.label} rejected that address and password ({e}). Use {hint}."
+    except RuntimeError as e:  # Sign in with Microsoft not finished or expired
+        return str(e)
     finally:
+        _close(imap)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Folders and searching on any IMAP server. Gmail keeps its own path (All Mail + Spam, Gmail search); any other
+# server reads every mail folder except Sent, Drafts and Trash, with Junk last, using standard IMAP SEARCH.
+
+LIST_LINE = re.compile(rb'^\((?P<flags>[^)]*)\) (?P<delim>"(?:[^"\\]|\\.)*"|NIL) (?P<name>.+)$')
+NOT_MAIL = {"sent", "sent items", "sent mail", "sent messages", "drafts", "draft", "trash", "deleted",
+            "deleted items", "deleted messages", "bin", "outbox", "notes", "calendar", "contacts", "tasks", "journal",
+            "conversation history", "sync issues", "conflicts", "local failures", "server failures", "templates",
+            "scheduled", "snoozed", "starred", "flagged", "important", "all mail"}
+JUNK_NAMES = {"junk", "junk e-mail", "junk email", "junk mail", "spam", "bulk", "bulk mail"}
+SKIP_FLAGS = (b"\\noselect", b"\\nonexistent", b"\\sent", b"\\drafts", b"\\trash", b"\\flagged", b"\\important")
+
+
+def _listed(imap):
+    """[(flags lower bytes, quoted name, last part of the name lower)] from LIST."""
+    status, data = imap.list()
+    out = []
+    if status != "OK":
+        return out
+    for line in data or []:
+        if isinstance(line, tuple):  # a name sent as a literal
+            line = line[0].rsplit(b"{", 1)[0] + b'"' + line[1].replace(b'"', b"") + b'"'
+        if not isinstance(line, bytes):
+            continue
+        m = LIST_LINE.match(line.strip())
+        if not m:
+            continue
+        name = m.group("name").decode("utf-8", "replace").strip()
+        bare = name[1:-1] if name.startswith('"') and name.endswith('"') else name
+        delim = m.group("delim").strip(b'"').decode() if m.group("delim") != b"NIL" else ""
+        last = (bare.rsplit(delim, 1)[-1] if delim else bare).strip().lower()
+        out.append((m.group("flags").lower(), _quote(bare.replace('\\"', '"').replace("\\\\", "\\")), last))
+    return out
+
+
+def mail_folders(imap):
+    """[(folder, is_spam)] to read on a server that isn't Gmail, INBOX first and Junk last."""
+    listed = _listed(imap)
+    junk = [n for f, n, last in listed if b"\\junk" in f or (last in JUNK_NAMES and b"\\noselect" not in f)][:1]
+    every = [n for f, n, last in listed if b"\\all" in f.split()]
+    if every:  # a server with an "all mail" view, like Gmail's
+        return [(every[0], False)] + [(j, True) for j in junk]
+    inbox = [n for f, n, last in listed if n.strip('"').upper() == "INBOX"] or ['"INBOX"']
+    rest = [n for f, n, last in listed
+            if n not in inbox and n not in junk and last not in NOT_MAIL and last not in JUNK_NAMES
+            and not any(flag in f for flag in SKIP_FLAGS) and b"\\all" not in f.split()]
+    return [(inbox[0], False)] + [(n, False) for n in rest] + [(j, True) for j in junk]
+
+
+def folders(imap, config):
+    if is_gmail(imap):
+        return [(config.mailbox, False), (spam_folder(imap), True)]
+    return mail_folders(imap)
+
+
+def _tokens(query):
+    return re.findall(r'-?[\w.+@-]+:"[^"]*"|-?"[^"]*"|[(){}]|[^\s(){}]+', query or "")
+
+
+def _ascii(text):
+    return text if text.isascii() else None
+
+
+def imap_criteria(query):
+    """A Gmail-style search ("(order OR receipt) from:target.com -in:spam newer_than:3d") as standard IMAP SEARCH
+    keys. Words search the whole message (TEXT); from:/to:/subject: become FROM/TO/SUBJECT; OR, ( ) and { } group;
+    -word is NOT. Gmail-only parts (in:, label:, category:, has:, is:) are left out. "" when nothing is left."""
+    toks, pos = _tokens(query), [0]
+
+    def peek():
+        return toks[pos[0]] if pos[0] < len(toks) else None
+
+    def take():
+        pos[0] += 1
+        return toks[pos[0] - 1]
+
+    def atom():
+        tok = take()
+        if tok in ("(", "{"):
+            close = ")" if tok == "(" else "}"
+            items = seq(close)
+            if peek() == close:
+                take()
+            return _or(items) if tok == "{" else _and(items)
+        if tok.startswith("-") and len(tok) > 1:
+            inner = term(tok[1:])
+            return f"NOT {inner}" if inner else None
+        return term(tok)
+
+    def term(tok):
+        key, colon, value = tok.partition(":")
+        if colon and not tok.startswith('"'):
+            value = value.strip('"')
+            key = key.lower()
+            if key in ("in", "label", "category", "has", "is", "newer_than", "older_than", "rfc822msgid", "list",
+                       "filename", "larger", "smaller", "deliveredto"):
+                if key == "newer_than":
+                    days = _days(value)
+                    return f"SINCE {_since(days)}" if days else None
+                return None
+            field = {"from": "FROM", "to": "TO", "subject": "SUBJECT", "cc": "CC"}.get(key)
+            if field and _ascii(value):
+                return f"{field} {_quote(value)}"
+            if not field:  # "re:" or a time like 10:30 in plain words
+                return f"TEXT {_quote(tok)}" if _ascii(tok) else None
+            return None
+        word = tok.strip('"')
+        if not word or word.upper() in ("AND",) or not _ascii(word):
+            return None
+        return f"TEXT {_quote(word)}"
+
+    def seq(close=None):
+        items = []
+        while peek() is not None and peek() != close:
+            if peek() in (")", "}"):
+                take()
+                continue
+            alts = [atom()]
+            while peek() == "OR":
+                take()
+                if peek() is None or peek() == close:
+                    break
+                alts.append(atom())
+            items.append(_or(alts))
+        return [i for i in items if i]
+
+    return _and(seq())
+
+
+def _or(items):
+    items = [i for i in items if i]
+    if not items:
+        return None
+    out = items[-1]
+    for item in reversed(items[:-1]):
+        out = f"OR {item} {out}"
+    return out
+
+
+def _and(items):
+    items = [i for i in items if i]
+    if not items:
+        return None
+    return items[0] if len(items) == 1 else "(" + " ".join(items) + ")"
+
+
+def _days(value):
+    m = re.fullmatch(r"(\d+)([dmy]?)", (value or "").strip().lower())
+    if not m:
+        return None
+    return int(m.group(1)) * {"": 1, "d": 1, "m": 31, "y": 366}[m.group(2)]
+
+
+def _since(days):
+    from datetime import date, timedelta
+    return (date.today() - timedelta(days=int(days))).strftime("%d-%b-%Y")
+
+
+def generic_search(imap, query, days=None):
+    """UIDs (bytes, oldest first) in the selected folder matching a Gmail-style query on any IMAP server. When the
+    server refuses the keyword search, falls back to the date alone (the pre-pass then skips what isn't mail about
+    an order), so nothing is missed. None when even that fails."""
+    keys = imap_criteria(query)
+    since = f"SINCE {_since(days)}" if days else ""
+    tries = [" ".join(k for k in (keys, since) if k) or "ALL"]
+    if keys:
+        tries.append(since or "ALL")
+    for criteria in tries:
         try:
-            imap.logout()
-        except Exception:
-            pass
+            status, data = imap.uid("SEARCH", None, criteria)
+        except imaplib.IMAP4.error as e:
+            logger.info("search refused (%s), trying a plainer one", str(e)[:120])
+            continue
+        if status == "OK":
+            return (data[0] or b"").split() if data else []
+    return None
+
+
+def find_uids(imap, query, spam=False, days=None):
+    """UIDs (bytes, oldest first) in the selected folder that match the sync query, on Gmail or any server."""
+    if is_gmail(imap):
+        q = (query.replace("-in:spam", "").strip() + " in:spam") if spam else query
+        q += f" newer_than:{days}d" if days else ""
+        status, data = imap.uid("SEARCH", "X-GM-RAW", _quote(q))
+        return data[0].split() if status == "OK" and data and data[0] else ([] if status == "OK" else None)
+    return generic_search(imap, query.replace("-in:spam", "").replace("in:spam", ""), days)
+
+
+def uid_for_message_id(imap, message_id):
+    """The UID of the email with this Message-ID in the selected folder, or None."""
+    if is_gmail(imap):
+        status, data = imap.uid("SEARCH", "X-GM-RAW", _quote(f"rfc822msgid:{message_id.strip('<>')}"))
+    else:
+        wanted = "<" + message_id.strip().strip("<>") + ">"
+        try:
+            status, data = imap.uid("SEARCH", None, f"HEADER Message-ID {_quote(wanted)}")
+        except imaplib.IMAP4.error:
+            return None
+    uids = data[0].split() if status == "OK" and data and data[0] else []
+    return uids[0] if uids else None
 
 
 def spam_folder(imap):
@@ -324,12 +556,9 @@ def spam_folder(imap):
     return '"[Gmail]/Spam"'
 
 
-def _new_uids(imap, query, skip, address):
-    """UIDs matching query in the selected folder whose Message-ID isn't in skip, newest first."""
-    status, data = imap.uid("SEARCH", "X-GM-RAW", _quote(query))
-    if status != "OK":
-        raise RuntimeError(f"Gmail search failed for {address}: {data}")
-    uids = data[0].split()[::-1]
+def _new_uids(imap, uids, skip):
+    """The uids whose Message-ID isn't in skip, newest first."""
+    uids = uids[::-1]
     new = []
     # Read Message-IDs in batches so already-processed mail costs almost nothing.
     for batch in _batches(uids, 500):
@@ -356,35 +585,32 @@ def _new_uids(imap, query, skip, address):
 
 
 def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=None):
-    """Yield new Email objects from one inbox: All Mail, then Spam (forwarded
-    receipts often land there). Newest first within each folder.
+    """Yield new Email objects from one inbox: on Gmail All Mail then Spam (forwarded receipts often land there),
+    on any other server every mail folder with Junk last. Newest first within each folder.
 
     days=None searches the whole mailbox. Messages whose Message-ID is in skip_ids
     are never downloaded, which is what makes an interrupted backfill resumable.
     """
-    since = f" newer_than:{days}d" if days else ""
-    imap = imaplib.IMAP4_SSL(config.imap_host, timeout=120)
+    imap = connect(config, address, password, timeout=120)
     try:
-        try:
-            login(imap, address, password)
-        except imaplib.IMAP4.error as e:
-            logger.error("Gmail login failed for %s: %s", address, e)
-            raise RuntimeError(f"Gmail login failed for {address}: check the app password ({e})") from e
         skip = set(skip_ids)
-        folders = [(config.mailbox, config.search_query + since)]
-        spam_query = config.search_query.replace("-in:spam", "").strip() + " in:spam" + since
-        folders.append((spam_folder(imap), spam_query))
-
         plan = []
-        for folder, query in folders:
+        for n, (folder, spam) in enumerate(folders(imap, config)):
             status, _ = imap.select(folder, readonly=True)
             if status != "OK":
-                if folder == config.mailbox:
+                if n == 0:
                     raise RuntimeError(f"Could not open mailbox {folder} for {address}")
                 logger.info("%s: folder %s not available, skipping it", address, folder)
                 continue  # no Spam folder visible over IMAP: carry on without it
-            plan.append((folder, _new_uids(imap, query, skip, address)))
-            logger.info("%s %s: %d new matching emails (query: %s)", address, folder, len(plan[-1][1]), query)
+            uids = find_uids(imap, config.search_query, spam, days)
+            if uids is None:
+                if n == 0 and is_gmail(imap):
+                    raise RuntimeError(f"Gmail search failed for {address}")
+                logger.info("%s: search failed in %s, skipping it", address, folder)
+                continue
+            plan.append((folder, _new_uids(imap, uids, skip)))
+            logger.info("%s %s: %d new matching emails (last %s days)", address, folder, len(plan[-1][1]),
+                        days or "all")
         if config.max_emails:
             left, capped = config.max_emails, []
             for folder, uids in plan:
@@ -408,33 +634,23 @@ def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=Non
                 msg.account = address
                 yield msg
     finally:
-        try:
-            imap.logout()
-        except Exception:
-            pass
+        _close(imap)
 
 
 def newest_emails(config, address, password, n=0, known=lambda ids: set(), days=1):
-    """The matching emails of the last `days` day(s) in All Mail and in Spam (only the n newest of each when n is
+    """The matching emails of the last `days` day(s) in every folder read (only the n newest of each when n is
     set), minus the ones known(ids) says were already read. Only their Message-ID headers are looked at until one
-    is new, so a quiet inbox costs one login and one header read."""
-    imap = imaplib.IMAP4_SSL(config.imap_host, timeout=60)
+    is new, so a quiet inbox costs one login and one header read per folder."""
+    imap = connect(config, address, password, timeout=60)
     try:
-        try:
-            login(imap, address, password)
-        except imaplib.IMAP4.error as e:
-            raise RuntimeError(f"Gmail login failed for {address}: check the app password ({e})") from e
-        since = f" newer_than:{days}d"
-        folders = [(config.mailbox, config.search_query + since),
-                   (spam_folder(imap), config.search_query.replace("-in:spam", "").strip() + " in:spam" + since)]
-        for folder, query in folders:
+        for folder, spam in folders(imap, config):
             status, _ = imap.select(folder, readonly=True)
             if status != "OK":
                 continue
-            status, data = imap.uid("SEARCH", "X-GM-RAW", _quote(query))
-            if status != "OK" or not data or not data[0]:
+            uids = find_uids(imap, config.search_query, spam, days)
+            if not uids:
                 continue
-            uids = data[0].split()[::-1]
+            uids = uids[::-1]
             uids = uids[:n] if n else uids
             ids = {}
             for batch in _batches(uids, 500):
@@ -461,10 +677,7 @@ def newest_emails(config, address, password, n=0, known=lambda ids: set(), days=
                 msg.account = address
                 yield msg
     finally:
-        try:
-            imap.logout()
-        except Exception:
-            pass
+        _close(imap)
 
 
 def _header_rows(imap, uids, address, spam):
@@ -486,19 +699,19 @@ def _header_rows(imap, uids, address, spam):
 
 
 # The Inbox page signs in again for every page it scrolls and every email it opens, which costs a second or two
-# each time. Signed-in connections are kept for a few minutes instead, one per inbox, along with the Spam
-# folder's name and the matching UIDs of the last search, so scrolling on doesn't search Gmail again.
+# each time. Signed-in connections are kept for a few minutes instead, one per inbox, along with its folder list
+# and the matching UIDs of the last search, so scrolling on doesn't search again.
 KEEP_SECONDS = 240
-_sessions = {}  # address -> {"imap", "used", "spam", "lock"}
+_sessions = {}  # address -> {"imap", "used", "folders", "lock"}
 _sessions_lock = threading.Lock()
 _uid_cache = {}  # (address, folder, query) -> (time, [uid, ...] newest first)
 
 
 @contextmanager
 def session(config, address, password):
-    """A signed-in IMAP connection for address, reused while it's fresh. Yields (imap, spam folder name)."""
+    """A signed-in IMAP connection for address, reused while it's fresh. Yields (imap, [(folder, is_spam)])."""
     with _sessions_lock:
-        s = _sessions.setdefault(address, {"imap": None, "used": 0, "spam": None, "lock": threading.Lock()})
+        s = _sessions.setdefault(address, {"imap": None, "used": 0, "folders": None, "lock": threading.Lock()})
     with s["lock"]:
         imap = s["imap"]
         if imap is not None and time.monotonic() - s["used"] < KEEP_SECONDS:
@@ -511,16 +724,11 @@ def session(config, address, password):
             imap = None
         if imap is None:
             _close(s["imap"])
-            imap = imaplib.IMAP4_SSL(config.imap_host, timeout=30)
-            try:
-                login(imap, address, password)
-            except Exception:
-                _close(imap)
-                s["imap"] = None
-                raise
-            s.update(imap=imap, spam=s["spam"] or spam_folder(imap))
+            s["imap"] = None
+            imap = connect(config, address, password, timeout=30)
+            s.update(imap=imap, folders=s["folders"] or folders(imap, config))
         try:
-            yield imap, s["spam"]
+            yield imap, s["folders"]
             s.update(imap=imap, used=time.monotonic())
         except Exception:
             _close(imap)  # a half-read connection isn't safe to hand out again
@@ -541,26 +749,31 @@ def _search_uids(imap, address, folder, query, fresh):
     hit = _uid_cache.get(key)
     if hit and not fresh and time.monotonic() - hit[0] < KEEP_SECONDS:
         return hit[1]
-    if query:
-        status, data = imap.uid("SEARCH", "X-GM-RAW", _quote(query))
-    else:
+    if not query:
         status, data = imap.uid("SEARCH", None, "ALL")  # plain IMAP is much quicker than a Gmail search for "all"
-    if status != "OK":
+        found = data[0].split() if status == "OK" and data and data[0] else ([] if status == "OK" else None)
+    elif is_gmail(imap):
+        status, data = imap.uid("SEARCH", "X-GM-RAW", _quote(query))
+        found = data[0].split() if status == "OK" and data and data[0] else ([] if status == "OK" else None)
+    else:
+        found = generic_search(imap, query)
+    if found is None:
         return None
-    uids = sorted((int(u) for u in (data[0] or b"").split()), reverse=True)
+    uids = sorted((int(u) for u in found), reverse=True)
     _uid_cache[key] = (time.monotonic(), uids)
     return uids
 
 
 def search_headers(config, address, password, query="", limit=50, after=None):
-    """Newest emails matching a Gmail search (headers only, nothing downloaded), All Mail then Spam.
-    after = {"f": folder (0 All Mail, 1 Spam), "u": uid} continues below the last email already shown.
-    Each row carries its folder ("f") and "uid" so the caller can say where the next page starts."""
+    """Newest emails matching a search (headers only, nothing downloaded), folder by folder: All Mail then Spam
+    on Gmail, every mail folder with Junk last elsewhere. after = {"f": folder index, "u": uid} continues below
+    the last email already shown. Each row carries its folder ("f") and "uid" so the caller can say where the
+    next page starts."""
     after = after or {"f": 0, "u": None}
     query = (query or "").strip()
-    with session(config, address, password) as (imap, spam):
+    with session(config, address, password) as (imap, boxes):
         rows = []
-        for f, (folder, is_spam) in enumerate(((config.mailbox, False), (spam, True))):
+        for f, (folder, is_spam) in enumerate(boxes):
             if f < after["f"] or len(rows) >= limit or imap.select(folder, readonly=True)[0] != "OK":
                 continue
             uids = _search_uids(imap, address, folder, query, fresh=not after.get("u") and f == after["f"])
@@ -573,49 +786,44 @@ def search_headers(config, address, password, query="", limit=50, after=None):
         return rows
 
 
+def _fetch_one(imap, uid, address, message_id):
+    status, data = imap.uid("FETCH", uid, "(BODY.PEEK[])")
+    if status == "OK" and data and isinstance(data[0], tuple):
+        msg = parse_message(data[0][1])
+        msg.account = address
+        msg.message_id = msg.message_id or message_id
+        return msg
+    return None
+
+
 def fetch_by_message_id(config, address, password, message_id):
-    """One email by its Message-ID, read-only, from All Mail or Spam. None if it isn't there."""
-    with session(config, address, password) as (imap, spam):
-        for folder in (config.mailbox, spam):
+    """One email by its Message-ID, read-only, from any folder that's read. None if it isn't there."""
+    with session(config, address, password) as (imap, boxes):
+        for folder, _ in boxes:
             if imap.select(folder, readonly=True)[0] != "OK":
                 continue
-            status, data = imap.uid("SEARCH", "X-GM-RAW", _quote(f"rfc822msgid:{message_id.strip('<>')}"))
-            uids = data[0].split() if status == "OK" and data and data[0] else []
-            if not uids:
-                continue
-            status, data = imap.uid("FETCH", uids[0], "(BODY.PEEK[])")
-            if status == "OK" and data and isinstance(data[0], tuple):
-                msg = parse_message(data[0][1])
-                msg.account = address
-                msg.message_id = msg.message_id or message_id
-                return msg
+            uid = uid_for_message_id(imap, message_id)
+            if uid:
+                found = _fetch_one(imap, uid, address, message_id)
+                if found:
+                    return found
         return None
 
 
 def fetch_many(config, address, password, message_ids):
     """Several emails by Message-ID from one inbox over one sign-in: yields (message_id, Email or None)."""
-    imap = imaplib.IMAP4_SSL(config.imap_host, timeout=30)
+    imap = connect(config, address, password, timeout=30)
     try:
-        login(imap, address, password)
-        folders = [config.mailbox, spam_folder(imap)]
+        boxes = [f for f, _ in folders(imap, config)]
         for message_id in message_ids:
             found = None
-            for folder in folders:
+            for folder in boxes:
                 if not folder or imap.select(folder, readonly=True)[0] != "OK":
                     continue
-                status, data = imap.uid("SEARCH", "X-GM-RAW", _quote(f"rfc822msgid:{message_id.strip('<>')}"))
-                uids = data[0].split() if status == "OK" and data and data[0] else []
-                if not uids:
-                    continue
-                status, data = imap.uid("FETCH", uids[0], "(BODY.PEEK[])")
-                if status == "OK" and data and isinstance(data[0], tuple):
-                    found = parse_message(data[0][1])
-                    found.account = address
-                    found.message_id = found.message_id or message_id
+                uid = uid_for_message_id(imap, message_id)
+                found = _fetch_one(imap, uid, address, message_id) if uid else None
+                if found:
                     break
             yield message_id, found
     finally:
-        try:
-            imap.logout()
-        except Exception:
-            pass
+        _close(imap)

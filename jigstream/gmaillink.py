@@ -39,8 +39,7 @@ class GmailBox:
         self.config, self.address, self.password = config, address, password
 
     def _open(self):
-        imap = imaplib.IMAP4_SSL(self.config.imap_host, timeout=30)
-        mail.login(imap, self.address, self.password)
+        imap = mail.connect(self.config, self.address, self.password, timeout=30)
         imap.create(f'"{LABEL}"')  # an error when it's there already; fine
         imap.select(f'"{LABEL}"')
         return imap
@@ -81,7 +80,10 @@ class GmailBox:
 
 
 def boxes(config):
-    return [GmailBox(config, a, p) for a, p in config.accounts]
+    from . import mailserver
+    # Labels and the Trash below are Gmail's: other inboxes link with a code instead.
+    return [GmailBox(config, a, p) for a, p in config.accounts
+            if mailserver.is_gmail_server(mailserver.server_for(config, a))]
 
 
 def pair_secret(group, a, b):

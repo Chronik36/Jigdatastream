@@ -61,7 +61,7 @@ mark{background:rgba(255,138,61,.35);color:var(--text);border-radius:3px;padding
 
 <section id="welcome" data-title="Welcome">
 <h2>BotTrack manual</h2>
-<p class="lead">BotTrack reads your Gmail inboxes with an AI model that runs on your own Mac, and turns the emails into one list of
+<p class="lead">BotTrack reads your email inboxes (Gmail, Outlook, Yahoo, iCloud or any other) with an AI model that runs on your own Mac, and turns the emails into one list of
 orders (tracking, address, dates, shipping status) and one list of botting expenses (proxies, bots, cook groups, whop.com and so on).
 It also keeps your bot profiles, cards and email lists in one place, and reads your bots' checkout webhooks from Discord.</p>
 <p data-skip>Use the search box on the left to jump to anything, for example <i>tracking</i>, <i>app password</i> or <i>mass distribute</i>.
@@ -86,7 +86,7 @@ You can look around and set things up while it downloads; syncing starts by itse
 {{ fig("ai-banner", "The AI download bar at the top of the page.", ["How much of the AI model has downloaded. When it reaches 100% the bar disappears."]) }}
 <h4 id="first-steps">Your first five minutes</h4>
 <ol class="steps">
-<li>Go to <a href="#setup-inboxes">Setup → Gmail inboxes</a> and add each Gmail inbox you use for orders.</li>
+<li>Go to <a href="#setup-inboxes">Setup → Email inboxes</a> and add each inbox you use for orders.</li>
 <li>If your bots post checkouts in Discord, connect them on <a href="#setup-discord">Setup → Discord</a>.</li>
 <li>Import your bots' profile exports on <a href="#imports">Imports</a>, or create profiles on the <a href="#profiles">Profiles</a> page.</li>
 <li>Open <a href="#orders">Orders</a> and press <span class="ui">Sync now</span>. The first sync reads the last year of mail and can take a while.</li>
@@ -643,20 +643,23 @@ and an <b>Update ready</b> chip and a green bar appear at the top of every page.
 <p>Updates come straight from BotTrack's public download page, so there's nothing to sign in to or set up.</p>
 <div class="tip">Updating only replaces the app. Your inboxes, settings, orders, cards and logs are never touched.</div>
 
-<h4 id="setup-inboxes">Gmail inboxes</h4>
-<p>Gmail needs an <b>app password</b> for each inbox: a 16-letter code that lets BotTrack read mail without your real password.
-It can only read, never send or delete.</p>
+<h4 id="setup-inboxes">Email inboxes</h4>
+<p>Any inbox a mail app can read works: Gmail, Outlook and Hotmail, Yahoo, iCloud, AOL, Zoho, GMX, Fastmail, Proton (with Proton Mail
+Bridge running), your own domain, or any other IMAP server. BotTrack only reads: it never moves, changes or deletes your mail.
+Most providers want an <b>app password</b>, a code made for mail apps, instead of your real password. The Setup page links each provider's page for making one.</p>
 <ol class="steps">
-<li>Turn on <b>2-Step Verification</b> for the Google account, if it isn't on already (the link is on the Setup page).</li>
-<li>Open <b>App passwords</b> (also linked), type a name like "BotTrack", and press <b>Create</b>.</li>
-<li>Back in BotTrack, type the Gmail address, paste the 16-letter code, and press <span class="ui">Check and add</span>.</li>
+<li>Gmail: turn on <b>2-Step Verification</b>, then open <b>App passwords</b>, type a name like "BotTrack", and press <b>Create</b>. Yahoo, AOL and iCloud work the same way from their account security pages.</li>
+<li>Back in BotTrack, type the address, pick the provider (or leave <b>Auto</b>: BotTrack finds the server from the address), paste the code, and press <span class="ui">Check and add</span>.</li>
+<li>Outlook, Hotmail and Live: Microsoft is turning off app passwords. Press <span class="ui">Sign in with Microsoft</span> when it's shown, open the link, type the code and allow mail access.</li>
+<li>Any other server: pick <b>Other</b> and type the IMAP server, encryption and port your provider lists.</li>
 <li>Repeat for each inbox. They are synced one after another.</li>
 </ol>
-{{ fig("setup-inboxes", "Setup → Gmail inboxes.", [
+<p>On Gmail BotTrack reads All Mail and Spam. On other providers it reads every mail folder (Inbox, Archive and your own folders) with Junk last, and skips Sent, Drafts and Trash.</p>
+{{ fig("setup-inboxes", "Setup → Email inboxes.", [
   "Your connected inboxes and when each last synced.",
   "Add another inbox here.",
   "Remove: disconnect an inbox. Orders already found from it stay."]) }}
-<div class="warn">Spam is read too, because forwarded receipts often land there. Gmail deletes spam after 30 days, so sync at least every couple of weeks.</div>
+<div class="warn">Spam is read too, because forwarded receipts often land there. Gmail and most providers delete spam after 30 days, so sync at least every couple of weeks.</div>
 
 <h4 id="setup-tracking">Live package tracking</h4>
 <p>Optional. With a free developer key from USPS, UPS or FedEx, BotTrack asks that carrier about every open order every hour and moves
@@ -797,7 +800,7 @@ what went wrong (at least 20 characters) before it will send; your note goes in 
 <section id="faq" data-title="Questions and fixes">
 <h2>Questions and fixes</h2>
 <h4>No orders show up</h4>
-<ul><li>Check that an inbox is listed on <a href="#setup-inboxes">Setup → Gmail inboxes</a>.</li>
+<ul><li>Check that an inbox is listed on <a href="#setup-inboxes">Setup → Email inboxes</a>.</li>
 <li>If the AI download bar is still at the top, wait for it to finish; syncing starts by itself.</li>
 <li>Press <span class="ui">Sync now</span> on Orders. The message next to the button says how far it got.</li>
 <li>Still nothing? Look at <a href="#logs">Logs</a>, or press <span class="ui">Send logs to developer</span> there.</li></ul>
@@ -806,9 +809,10 @@ what went wrong (at least 20 characters) before it will send; your note goes in 
 <span class="ui">Backfill whole inboxes</span>.</p>
 <h4>An order has the wrong status</h4>
 <p>Correct it with the dropdown on <a href="#fix-status">Orders</a>. The AI learns from it.</p>
-<h4>Gmail won't accept the app password</h4>
-<p>App passwords only exist once 2-Step Verification is on. Make sure you created it while signed in to the same Gmail account you're adding.
-Spaces in the code don't matter.</p>
+<h4>The inbox won't accept the app password</h4>
+<p>App passwords only exist once 2-Step Verification is on. Make sure you created it while signed in to the same account you're adding.
+Spaces in the code don't matter. Some providers (GMX, Zoho) also need IMAP turned on in their mail settings. Outlook and Hotmail may refuse
+passwords altogether: use Sign in with Microsoft.</p>
 <h4>Syncing is slow</h4>
 <p>Each email takes the AI a few seconds. Try an 8B model or an MLX model on <a href="#setup-compare">Compare models</a>; they're faster,
 and Compare shows how accurate they are on your own mail.</p>
