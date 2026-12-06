@@ -274,3 +274,37 @@ def test_win_checks_already_on_drops_are_moved(tmp_path, monkeypatch):
     assert [w["account"] for w in rafflewins.rows(con)] == ["fake.alias07@icloud.com"]
     monkeypatch.chdir(tmp_path)
     assert create_app(str(tmp_path / "t.db")).test_client().get("/drop").status_code == 200
+
+
+def test_first_page_takes_win_checks_off_everything(tmp_path, monkeypatch):
+    import json
+    con = _checkouts_db(tmp_path)
+    embed = json.loads(_polar())[0]["embeds"][0]
+    con.execute("INSERT INTO checkouts (fingerprint, bot, status, product, profile, site, email, ts, raw)"
+                " VALUES (?,?,?,?,?,?,?,?,?)", ("a", "Polar", "success", "x", "made up profile 1", "Target",
+                                                "fake.alias07@icloud.com", embed["timestamp"],
+                                                json.dumps({"payload_username": "Polar AIO", "embed": embed})))
+    con.execute("INSERT INTO checkout_verdicts VALUES (1, 'good', '2025-12-06')")
+    monkeypatch.chdir(tmp_path)
+    c = create_app(str(tmp_path / "t.db")).test_client()
+    assert c.get("/proxies").status_code == 200  # any page first
+    assert con.execute("SELECT COUNT(*) FROM checkouts").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM checkout_verdicts").fetchone()[0] == 0
+    assert [w["account"] for w in rafflewins.rows(con)] == ["fake.alias07@icloud.com"]
+
+
+def test_order_cancelled_only_by_a_win_check_opens_again(tmp_path):
+    import json
+    con = _checkouts_db(tmp_path)
+    embed = json.loads(_polar(draw="Lost"))[0]["embeds"][0]
+    embed["fields"].append({"name": "Cancel Reason", "value": "Made up"})  # read as a decline by older builds
+    con.execute("INSERT INTO checkouts (fingerprint, bot, status, reason, site, email, ts, raw) VALUES (?,?,?,?,?,?,?,?)",
+                ("a", "Polar", "decline", "Made up", "Target", "fake.alias07@icloud.com", embed["timestamp"],
+                 json.dumps({"payload_username": "Polar AIO", "embed": embed})))
+    _order(con, "fake.alias07@icloud.com", "9000000009", "2025-12-06", "Made Up Thing", status="cancelled")
+    con.execute("UPDATE tracked_orders SET cancel_why = ? WHERE order_number = '9000000009'", (json.dumps(["Polar decline"]),))
+    _order(con, "fake.alias08@icloud.com", "9000000010", "2025-12-06", "Made Up Other", status="cancelled")
+    con.execute("UPDATE tracked_orders SET cancel_why = ? WHERE order_number = '9000000010'", (json.dumps(["cancel email"]),))
+    assert rafflewins.take_win_checks(con) == (0, 1)
+    got = dict(con.execute("SELECT order_number, shipping_status FROM tracked_orders").fetchall())
+    assert got == {"9000000009": "ordered", "9000000010": "cancelled"}
