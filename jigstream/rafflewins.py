@@ -385,7 +385,8 @@ def checkout_day(w):
 
 
 def product_key(title):
-    return " ".join(_words(ELLIPSIS.sub("", title or "")))
+    """A title's words for telling products apart, without the "Pokémon Trading Card Game:" most of them start with."""
+    return " ".join(_words(ELLIPSIS.sub("", _PREFIX.sub("", title or "")))) or " ".join(_words(ELLIPSIS.sub("", title or "")))
 
 
 def products(wins):
@@ -493,24 +494,43 @@ def export(wins, sep=","):
 # ---------------------------------------------------------------------------------------------------------------
 # Wins a bot reported (Polar "Win Check" webhooks with Draw "Won")
 
+BOT_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+
+
+def bot_product(raw, size=""):
+    """(title, link) from a bot's Product field, which can be a markdown list line:
+    "- 1x [Pokémon Trading Card Game: … Premium Collection](https://www.target.com/p/…/-/A-123) - Default"."""
+    raw = unescape(raw or "")
+    m = BOT_LINK.search(raw)
+    text = BOT_LINK.sub(lambda m: m.group(1), raw)
+    line = next((x for x in text.splitlines() if x.strip()), "")
+    line = re.sub(r"^\s*\d+\s*x\s+", "", _clean(re.sub(r"^[\s\-•*·]+", "", line)), flags=re.I)
+    for tail in {_clean(size), "Default", "Default Title"} - {""}:  # "... Premium Collection - Default"
+        line = re.sub(r"\s+[-·]\s+" + re.escape(tail) + r"\s*$", "", line, flags=re.I)
+    return line.strip(), (m.group(2) if m else "")
+
+
+def _target_link(link):
+    """(tcin, link) when the bot linked the Target product page."""
+    t = TCIN.search(link or "") if "target.com" in (link or "") else None
+    return (t.group(1), link) if t else ("", "")
+
+
 def win_from_webhook(rec):
     """A raffle win from a parsed bot win-check webhook (parsers.parse_embed), or None."""
     account = (rec.get("email") or "").strip().lower()
-    product = re.sub(r"^\s*\d+\s*x\s+", "", _clean(rec.get("product") or ""), flags=re.I)
-    size = _clean(rec.get("size") or "")
-    for tail in {size, "Default"} - {""}:  # "... Premium Collection - Default"
-        product = re.sub(r"\s+-\s+" + re.escape(tail) + r"\s*$", "", product, flags=re.I)
-    product = product.strip()
+    product, link = bot_product(rec.get("product"), rec.get("size"))
     if not account and not product:
         return None
     full = not ELLIPSIS.search(product)
     product = ELLIPSIS.sub("…", product)
+    tcin, shop = _target_link(link)
     line, kind = product_type(product)
     when = rec.get("ts") or ""
     key = "|".join([rec.get("bot") or "", account, product_key(product), when])
     return {"message_id": "<win-check:" + hashlib.sha1(key.encode()).hexdigest()[:24] + ">",
             "account": account, "inbox": f"{rec.get('bot') or 'Bot'} win check", "first_name": "",
-            "product": product, "product_full": int(full), "tcin": "", "shop_link": "",
+            "product": product, "product_full": int(full), "tcin": tcin, "shop_link": shop,
             "line": line, "kind": kind, "type": " ".join(x for x in (line, kind) if x) or "Unknown",
             "deadline_text": "", "deadline": "", "received": when}
 
@@ -525,11 +545,79 @@ def save_webhook_win(con, rec):
     if con.execute("SELECT 1 FROM raffle_wins WHERE message_id = ?", (w["message_id"],)).fetchone():
         return 0
     key = product_key(w["product"])
-    for r in con.execute("SELECT product FROM raffle_wins WHERE lower(account) = ?", (w["account"],)).fetchall():
-        k = product_key(r["product"])
-        if key and k and (k == key or k.startswith(key) or key.startswith(k)):
+    for r in con.execute("SELECT product, received FROM raffle_wins WHERE lower(account) = ?", (w["account"],)).fetchall():
+        if _same_product(key, product_key(r["product"])) and _close(w["received"], r["received"]):
             return 0
-    return save(con, [w])
+    new = save(con, [w])
+    fold_win_checks(con)
+    return new
+
+
+def _same_product(a, b):
+    return bool(a and b and (a == b or a.startswith(b) or b.startswith(a)))
+
+
+def _when(iso):
+    try:
+        t = datetime.fromisoformat((iso or "").replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _close(a, b, days=3):
+    """Two wins from the same drawing: told within a few days of each other (or a date is missing)."""
+    ta, tb = _when(a), _when(b)
+    return not (ta and tb) or abs((ta - tb).total_seconds()) <= days * 86400
+
+
+def fold_win_checks(con):
+    """Keep bot win checks in step with Target's emails: a win check for a win Target also emailed that account about
+    is dropped (its Bought tick moves to the email's win), and one Target hasn't emailed about takes the purchase
+    deadline Target gave the other winners of the same drawing (same product, won within a few days)."""
+    ensure(con)
+    checks = [dict(r) for r in con.execute("SELECT * FROM raffle_wins WHERE inbox LIKE '% win check'").fetchall()]
+    if not checks:
+        return 0
+    mails = [dict(r) for r in con.execute("SELECT * FROM raffle_wins WHERE inbox NOT LIKE '% win check'").fetchall()]
+    for m in mails:
+        m["key"] = product_key(m["product"])
+    dropped = 0
+    for w in checks:
+        key = product_key(w["product"])
+        twin = next((m for m in mails if m["account"].lower() == w["account"].lower() and _same_product(key, m["key"])
+                     and _close(w["received"], m["received"])), None)
+        if twin:
+            if w["bought"] and not twin["bought"]:
+                con.execute("UPDATE raffle_wins SET bought=1, bought_at=? WHERE id=?", (w["bought_at"], twin["id"]))
+            con.execute("DELETE FROM raffle_wins WHERE id=?", (w["id"],))
+            dropped += 1
+            continue
+        won = _when(w["received"])
+        if w["deadline"] or not won:
+            continue
+        near = [(abs((_when(m["received"]) - won).total_seconds()), m) for m in mails
+                if m["deadline"] and _when(m["received"]) and _same_product(key, m["key"])
+                and _close(w["received"], m["received"]) and (_when(m["deadline"]) or won) >= won]
+        if near:
+            m = min(near, key=lambda x: x[0])[1]
+            con.execute("UPDATE raffle_wins SET deadline=?, deadline_text=? WHERE id=?", (m["deadline"], m["deadline_text"], w["id"]))
+    return dropped
+
+
+def repair_win_check_titles(con):
+    """Win checks saved before the bot's markdown product line was read ("- 1x [Title](link) - Default")."""
+    ensure(con)
+    for r in con.execute("SELECT id, product, tcin, shop_link FROM raffle_wins WHERE inbox LIKE '% win check'"
+                         " AND product_by_hand = 0").fetchall():
+        if not re.search(r"^\s*[-•*·]|\]\(|^\s*\d+\s*x\s", r["product"]):
+            continue
+        title, link = bot_product(r["product"])
+        tcin, shop = _target_link(link)
+        con.execute("UPDATE raffle_wins SET product=?, product_full=?, tcin=?, shop_link=? WHERE id=?",
+                    (ELLIPSIS.sub("…", title), int(not ELLIPSIS.search(title)), tcin or r["tcin"], shop or r["shop_link"], r["id"]))
+    _retype(con)
+    return fold_win_checks(con)
 
 
 def take_win_checks(con):
@@ -598,7 +686,8 @@ def _undo_cancels(con):
 
 
 def tidy_win_checks(con):
-    """take_win_checks once per database per run (pages call this on load)."""
+    """take_win_checks and the title repair once per database per run (pages call this on load)."""
+    db.setup_once(con, "raffle_win_titles", repair_win_check_titles)
     return db.setup_once(con, "raffle_win_checks", take_win_checks)
 
 
@@ -902,6 +991,7 @@ def _run(db_path, config, days):
         wins, problems = scan(config, days, on_inbox=lambda a: state.update(inbox=a))
         con = db.connect(db_path)
         new = save(con, wins)
+        fold_win_checks(con)
         state.update(done=f"Found {len(wins)} win(s), {new} new. Matching orders…", problems=problems)
         match_orders(con)
         state.update(inbox="the full product titles")
@@ -933,6 +1023,7 @@ def _blueprint():
         show = show if show in ("all", "tobuy", "due", "bought", "missed", "open") else "all"
         c = con()
         tidy_win_checks(c)
+        fold_win_checks(c)  # win checks Target has since emailed about, deadlines for the ones it hasn't
         match_orders(c)  # orders the sync found since the last visit
         match_checkouts(c)
         everything = rows(c)

@@ -333,3 +333,39 @@ def test_order_cancelled_only_by_a_win_check_opens_again(tmp_path):
     assert rafflewins.take_win_checks(con) == (0, 1)
     got = dict(con.execute("SELECT order_number, shipping_status FROM tracked_orders").fetchall())
     assert got == {"9000000009": "ordered", "9000000010": "cancelled"}
+
+
+MD_PRODUCT = ("- 1x [Pokémon Trading Card Game: Made Up Heavy Hitters Premium Collection]"
+              "(https://www.target.com/p/made-up-heavy-hitters/-/A-12345678) - Default")
+
+
+def test_win_check_product_in_markdown_is_read_as_its_title(tmp_path):
+    assert rafflewins.bot_product(MD_PRODUCT, "Default") == (
+        "Pokémon Trading Card Game: Made Up Heavy Hitters Premium Collection",
+        "https://www.target.com/p/made-up-heavy-hitters/-/A-12345678")
+    from jigstream import parsers
+    con = _checkouts_db(tmp_path)
+    assert parsers.ingest(con, _polar(product=MD_PRODUCT)) == 1
+    [w] = rafflewins.rows(con)
+    assert w["product"] == "Pokémon Trading Card Game: Made Up Heavy Hitters Premium Collection"
+    assert w["tcin"] == "12345678" and w["product_full"] == 1
+
+
+def test_win_checks_join_target_emails_wins(tmp_path, monkeypatch):
+    con = _checkouts_db(tmp_path)
+    rafflewins.save(con, [rafflewins.parse_win(win_email(to="fake.alias07@icloud.com", mid="<e1@example.com>",
+                                                         date="Sat, 06 Dec 2025 02:00:00 +0000", href="https://example.com/x",
+                                                         deadline="Dec 7 at 10am CT",
+                                                         title="Made Up Heavy Hitters Premium...",
+                                                         alt="Pokémon Trading Card Game: Made Up Heavy Hitters Premium Collection"))])
+    # saved by an older build with the bot's markdown line as the title: one for an account Target emailed, one it didn't
+    for n, acct in ((1, "fake.alias07@icloud.com"), (2, "fake.alias08@icloud.com")):
+        con.execute("INSERT INTO raffle_wins (message_id, account, inbox, product, received) VALUES (?,?,?,?,?)",
+                    (f"<win-check:old{n}>", acct, "Polar AIO win check", MD_PRODUCT, "2025-12-06T02:11:00+00:00"))
+    rafflewins.repair_win_check_titles(con)
+    ws = {w["account"]: w for w in rafflewins.rows(con)}
+    assert len(ws) == 2 and ws["fake.alias07@icloud.com"]["inbox"] != "Polar AIO win check"  # Target's own email kept
+    other = ws["fake.alias08@icloud.com"]
+    assert other["product"] == "Pokémon Trading Card Game: Made Up Heavy Hitters Premium Collection"
+    assert other["tcin"] == "12345678" and other["deadline"] == ws["fake.alias07@icloud.com"]["deadline"]  # same drawing
+    assert len({h for h in rafflewins.products(list(ws.values())).values()}) == 1  # one card
