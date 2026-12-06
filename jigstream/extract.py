@@ -352,9 +352,9 @@ def cancel_signal(email):
     subject, opening = email.subject or "", (email.body or "")[:1500]
     if PARTIAL_CANCEL.search(subject) or (not CANCEL_SUBJECT.search(subject) and PARTIAL_CANCEL.search(opening)):
         return None
-    from .rulefields import ITEM_CANCEL, REST_COMING
-    if ITEM_CANCEL.search(f"{subject}\n{opening}") and REST_COMING.search(opening):
-        return None  # some items cancelled, the rest of the order still coming
+    from .rulefields import ITEM_CANCEL, WHOLE_ORDER
+    if ITEM_CANCEL.search(f"{subject}\n{opening}") and not WHOLE_ORDER.search(f"{subject}\n{opening}"):
+        return None  # only an item was cancelled ("canceled an item from your order"): the order stays an order
     if CANCEL_SUBJECT.search(subject) and not NOT_CANCEL.search(subject):
         return "cancelled"
     for m in CANCEL_BODY.finditer(opening):
