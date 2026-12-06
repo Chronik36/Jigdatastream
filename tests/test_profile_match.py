@@ -101,7 +101,7 @@ def test_pages(tmp_path):
     page = client.get("/profile-orders?profile=Ana%20B").get_data(as_text=True)
     assert "Walmart" in page and "Best Buy" in page and "Delivered" in page
     assert "Ana B" in client.get("/profile-orders").get_data(as_text=True)
-    assert "1 order from your inboxes" in client.get("/profiles").get_data(as_text=True)
+    assert "1 order ›" in client.get("/profiles").get_data(as_text=True)
     client.post(f"/orders/{oid}/profile", data={"profile": ""})
     assert matched(c, oid)["profile_name"] is None
     client.post(f"/orders/{oid}/profile", data={"profile": "__auto__"})

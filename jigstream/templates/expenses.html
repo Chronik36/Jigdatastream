@@ -14,7 +14,9 @@
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px}
 .look a{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);color:var(--text)}.look a:last-child{border:0}
 .look a b{color:var(--orange)}.look a:hover{color:var(--accent)}
-.mini td{padding:9px 12px}
+.mini td{padding:7px 10px}.mini td.num{white-space:nowrap;text-align:right}
+details.tv>summary{list-style:none;cursor:pointer}details.tv>summary::-webkit-details-marker{display:none}details.tv:not([open]) h4{margin:0}
+details.tv>summary h4:before{content:"▸";color:var(--muted);margin-right:2px}details.tv[open]>summary h4:before{content:"▾"}
 .card .meter{height:6px;border-radius:999px;background:var(--line);margin-top:10px;overflow:hidden}
 .card .meter span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),var(--green))}
 .card .meter span.near{background:var(--orange)}.card .meter span.over{background:var(--red)}
@@ -27,13 +29,11 @@
 {% set look = (counts.charge_only or 0) + (counts.receipt_only or 0) + (counts.close or 0) %}
 <div class="stats">
 <a class="card{{' bad' if month.state == 'over'}}" href="/expenses/ledger?month={{o.month}}" title="See this month's expenses and fix any of them">Spent in {{o.month_name}} <b>{{o.this_month|money}}</b>
-{% if month.budget %}<div class="meter"><span class="{{month.state}}" style="width:{{[month.pct, 100]|min}}%"></span></div><small class="mtext">{{"%.0f"|format(month.pct)}}% of your {{month.budget|money}} budget</small>{% endif %}</a>
-<a class="card" href="/expenses/ledger?month={{prev_month}}">Last month <b>{{o.last_month|money}}</b></a>
-<a class="card" href="/expenses/recurring">Recurring per month <b>{{rec.per_month|money}}</b></a>
-<a class="card" href="/expenses/recurring?show=soon#subs">Renewing next 30 days <b>{{rec.next30|money}}</b></a>
+{% if month.budget %}<div class="meter"><span class="{{month.state}}" style="width:{{[month.pct, 100]|min}}%"></span></div><small>{{"%.0f"|format(month.pct)}}% of your {{month.budget|money}} budget</small>{% else %}<small>Last month {{o.last_month|money}}</small>{% endif %}</a>
+<a class="card" href="/expenses/recurring" title="{{rec.next30|money}} renews in the next 30 days">Recurring per month <b>{{rec.per_month|money}}</b><small>{{rec.next30|money}} due in 30 days</small></a>
 <a class="card{{' ok' if profit.net >= 0 and profit.sales else (' bad' if profit.net < 0 else '')}}" href="/expenses/profit">Profit in {{o.month_name}} <b>{{"+" if profit.net > 0 else ("−" if profit.net < 0 else "")}}{{profit.net|abs|money}}</b>
-<small class="mtext">{{profit.sales}} sale{{"" if profit.sales == 1 else "s"}} minus costs and expenses</small></a>
-<a class="card{{' bad' if look}}" href="/expenses/ledger?show=look">Needs a look <b>{{look}}</b></a>
+<small>{{profit.sales}} sale{{"" if profit.sales == 1 else "s"}} minus costs</small></a>
+<a class="card{{' bad' if look or rec.alerts}}" href="/expenses/ledger?show=look" title="Card charges with no receipt: {{counts.charge_only or 0}}&#10;Receipts with no card charge: {{counts.receipt_only or 0}}&#10;Amounts close, not exact: {{counts.close or 0}}&#10;Missed renewals and price changes: {{rec.alerts}}">Needs a look <b>{{look}}</b>{% if rec.alerts %}<small>+{{rec.alerts}} on Recurring</small>{% endif %}</a>
 </div>
 
 <div class="xgrid">
@@ -61,12 +61,6 @@
 <table class="mini"><tbody>{% for d, s in soon %}<tr><td><b>{{s.vendor}}</b> <span class="muted">{{s.label|lower}}</span></td>
 <td class="num muted">{{d.strftime("%b %-d")}}</td><td class="num">{{(s.last_amount if s.last_amount is not none else s.amount)|money}}</td></tr>
 {% else %}<tr><td class="muted">No renewals in the next 30 days. Track subscriptions on the Recurring tab.</td></tr>{% endfor %}</tbody></table></div>
-<div class="panel look"><h4>Needs a look<span class="sp"></span><a href="/expenses/ledger">Ledger →</a></h4>
-<a href="/expenses/ledger?show=charge_only">Card charges with no receipt <b>{{counts.charge_only or 0}}</b></a>
-<a href="/expenses/ledger?show=receipt_only">Receipts with no card charge <b>{{counts.receipt_only or 0}}</b></a>
-<a href="/expenses/ledger?show=close">Amounts that are close, not exact <b>{{counts.close or 0}}</b></a>
-<a href="/expenses/recurring">Missed renewals and price changes <b>{{rec.alerts}}</b></a>
-</div>
 </div>
 </div>
 
@@ -74,9 +68,9 @@
 <div class="panel"><h4>Recent receipts<span class="sp"></span><a href="/expenses/ledger">All →</a></h4>
 <table class="mini"><tbody>{% for r in recent %}<tr class="tap" title="Open it: fix it, read its email or say what it really is" onclick='openExpense({{r.expense|tojson}})'><td>{{r.date or "-"}}</td><td><b>{{r.name or "-"}}</b> <span class="muted">{{r.detail or (r.category or "")|replace("_", " ")}}</span></td><td class="num">{{r.amount|money(r.currency)}}</td></tr>
 {% else %}<tr><td class="muted">No botting receipts yet.</td></tr>{% endfor %}</tbody></table></div>
-<div class="panel"><h4>Top vendors<span class="sp"></span><span class="muted" style="font-weight:400">last 90 days</span></h4>
+<details class="panel tv"><summary><h4>Top vendors<span class="sp"></span><span class="muted" style="font-weight:400">last 90 days</span></h4></summary>
 <table class="mini"><tbody>{% for v in o.vendors %}<tr><td><b>{{v.vendor or "?"}}</b> <span class="muted">{{(v.category or "")|replace("_", " ")}}</span></td><td class="num muted">{{v.n}}×</td><td class="num">{{v.total|money}}</td></tr>
-{% else %}<tr><td class="muted">Nothing in the last 90 days.</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<tr><td class="muted">Nothing in the last 90 days.</td></tr>{% endfor %}</tbody></table></details>
 </div>
 {% include "sync.html" %}
 {% include "_expense_dialog.html" %}

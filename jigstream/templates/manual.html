@@ -118,6 +118,7 @@ of the page. On a narrow window the sidebar hides behind the <b>☰</b> menu but
 </section>
 
 <div class="tip"><b>Privacy screen:</b> addresses, emails, phone numbers and card numbers are blurred everywhere until you switch on <span class="ui">Reveal sensitive info</span> at the top of the page. Each Mac and phone remembers its own choice.</div>
+<div class="tip"><b>Less on screen:</b> pages keep to the essentials. Each row shows what it is, its date and its status; tap it for the rest. A <span class="ui">?</span> next to a page's title explains how the page works, rarely used actions sit under <span class="ui">⋯</span>, and Setup's sections open when you tap them.</div>
 
 <section id="dashboard" data-title="Dashboard">
 <h2>Dashboard</h2>
@@ -150,7 +151,7 @@ same order are merged into one row, and the newest email decides the status.</p>
 {{ fig("orders", "The Orders page.", [
   "Totals: number of orders, total spend, orders on the way, and orders delivered.",
   "Sync now: read new mail from every inbox (and Discord). BotTrack also syncs by itself every 4 hours while it's open, and every minute it reads the newest 5 emails of each inbox (Spam too), so new orders, shipping and cancels show up within a minute or two, and the Android app shows a notification when an order ships, is out for delivery, is delivered, runs late or is cancelled. While it runs, Stop sync ends it after the email it's reading; the next Sync now carries on from there.",
-  "Backfill whole inboxes: search each entire mailbox instead of just the last year. It can take hours; you can stop and run it again without repeating work.",
+  "Backfill whole inboxes (under ⋯ next to Sync now): search each entire mailbox instead of just the last year. It can take hours; you can stop and run it again without repeating work.",
   "Search: type a retailer, item, tracking number or address to narrow the list as you type.",
   "Status filter: show only one status, for example just Out for delivery.",
   "Status, with the dropdown to correct it. The ETA under it is the delivery date from the latest email.",
@@ -415,7 +416,7 @@ one turns it <b>Cancelled</b>. Each drop date on By date also shows what the car
   "Export: download profiles in a bot's own file layout.",
   "Toolbar for ticked profiles: move them to a group, make copies (type how many), or delete them.",
   "Mass Distribute: fill one field across all ticked profiles at once.",
-  "Pencil: edit this profile. The bin next to it deletes it.",
+  "Tap a card (or its pencil) to open the whole profile: addresses, card and everything else. The box on its left ticks it for the toolbar; the bin deletes it.",
   "A profile with an address problem has an orange edge and a warning triangle, with the problem written underneath."]) }}
 <h4 id="profile-window">Creating or editing a profile</h4>
 {{ fig("profile-edit", "The profile window.", [
@@ -813,7 +814,7 @@ what went wrong (at least 20 characters) before it will send; your note goes in 
 <li>Still nothing? Look at <a href="#logs">Logs</a>, or press <span class="ui">Send logs to developer</span> there.</li></ul>
 <h4>An order is missing</h4>
 <p>Find its email on <a href="#inbox">Inbox</a> (try searching the order number) and label it. For orders older than a year, press
-<span class="ui">Backfill whole inboxes</span>.</p>
+<span class="ui">⋯</span> next to Sync now, then <span class="ui">Backfill whole inboxes</span>.</p>
 <h4>An order has the wrong status</h4>
 <p>Correct it with the dropdown on <a href="#fix-status">Orders</a>. The AI learns from it.</p>
 <h4>Gmail won't accept the app password</h4>

@@ -12,6 +12,8 @@ td{vertical-align:middle}.m{font-size:13px}.acts{display:flex;gap:4px;flex-wrap:
 dialog{width:min(640px,94vw)}
 dialog .db{padding:16px 22px;max-height:60vh;overflow:auto}dialog form{display:block;margin:0}
 @media (max-width:900px){.cols{grid-template-columns:1fr}}
+details.bankset{margin:0 0 14px}details.bankset>summary{cursor:pointer;font-weight:600;font-size:13px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+details.bankset[open]>summary{margin-bottom:12px}
 </style>
 <div class="phead"><h2>Bank &amp; card charges</h2><a href="/expenses" class="muted">← Expenses</a></div>
 <div class="stats">
@@ -21,6 +23,7 @@ dialog .db{padding:16px 22px;max-height:60vh;overflow:auto}dialog form{display:b
 <a class="card{{' bad' if stats.unmatched}}{{' on' if show == 'unmatched'}}" href="/bank?show=unmatched#charges">Not matched <b>{{stats.unmatched}}</b></a>
 <a class="card" href="/bank#charges">Total spent <b>{{stats.spent|money}}</b></a></div>
 
+<details class="bankset"{{' open' if not accounts and not items}}><summary>Import statements, accounts and live bank sync <span class="muted">· {{accounts|length}} account{{'s' if accounts|length != 1}}{% if items %} · {{items|length}} linked bank{{'s' if items|length != 1}}{% endif %}</span></summary>
 <div class="cols">
 <div class="panel"><h3>Import statement files</h3>
 <p class="muted">On your bank or card website, open the account's activity, choose Download (or Export), and pick
@@ -51,7 +54,7 @@ dialog .db{padding:16px 22px;max-height:60vh;overflow:auto}dialog form{display:b
 <p class="muted">With your own free Plaid developer keys, BotTrack can pull card and bank charges by itself every few hours,
 instead of you downloading files. It takes about 10 minutes to set up.</p>
 <a href="/bank/plaid">Set up live sync →</a>{% endif %}</div>
-</div>
+</div></details>
 
 <div class="phead" style="margin-top:8px" id="charges"><div class="tabs">{% if show in ("orders", "receipts") %}<a class="on" href="/bank?show={{show}}">Matched to {{show}}</a>{% endif %}{% for s in shows %}
 <a href="/bank?show={{s}}{{('&account=' ~ account) if account}}" class="{{'on' if show == s}}">{{s|title}}</a>{% endfor %}

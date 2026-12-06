@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block body %}
 <h2>Setup</h2>
 
-<h3 id="updates">Updates</h3>
+<h3 id="updates"{{" data-open" if update.available or update.error}}>Updates</h3>
 <div class="panel">
 <p>Installed version <b>{{version|replace("build-", "build ")|replace("-", " · ") if version.startswith("build-") else (version or "unknown")[:7]}}</b>{% if update.checked_at %} · <span class="muted">last checked {{update.checked_at[:16]|replace("T", " ")}} UTC</span>{% endif %}.
 It checks for a new version by itself every few hours.</p>
@@ -149,4 +149,36 @@ Models you haven't downloaded are fetched first (4B about 2.5 GB, 8B about 5 GB,
 </tr>{% endfor %}</tbody></table>
 <p class="muted">Finished {{compare.finished_at}}.</p>
 {% endif %}
+<style>
+details.sset{scroll-margin-top:72px;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin:0 0 8px}
+details.sset>summary{list-style:none;cursor:pointer;padding:12px 16px;display:flex;align-items:center;gap:10px}
+details.sset>summary::-webkit-details-marker{display:none}details.sset>summary h3{margin:0;font-size:13px;flex:1}
+details.sset>summary h3:after{display:none}details.sset>summary:after{content:"▸";color:var(--muted)}details.sset[open]>summary:after{content:"▾"}
+details.sset>.sbody{padding:0 16px 14px}details.sset>.sbody>.panel{background:none;border:0;padding:0;margin:0}
+</style>
+<script>
+// Setup is a stack of folded sections: tap one to open it. A link to a section (/setup#tracking) opens it.
+(function () {
+  var main = document.querySelector('main');
+  Array.prototype.slice.call(main.querySelectorAll(':scope > h3')).forEach(function (h) {
+    var d = document.createElement('details'); d.className = 'sset';
+    if (h.id) { d.id = h.id; h.removeAttribute('id'); }
+    if (h.hasAttribute('data-open')) d.open = true;
+    var sm = document.createElement('summary'), body = document.createElement('div'); body.className = 'sbody';
+    h.parentNode.insertBefore(d, h);
+    sm.appendChild(h); d.appendChild(sm); d.appendChild(body);
+    var n = d.nextSibling;
+    while (n && !(n.nodeType === 1 && (n.tagName === 'H3' || n.tagName === 'SCRIPT' && n === main.lastElementChild))) {
+      var next = n.nextSibling; body.appendChild(n); n = next;
+    }
+  });
+  function show() {
+    var t = location.hash && document.getElementById(location.hash.slice(1));
+    if (!t) return;
+    var d = t.closest('details.sset') || (t.matches('details.sset') ? t : null);
+    if (d) { d.open = true; t.scrollIntoView(); }
+  }
+  show(); window.addEventListener('hashchange', show);
+})();
+</script>
 {% endblock %}
