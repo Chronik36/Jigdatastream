@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block body %}
 <style>
+details#sources>summary.pr-fold{cursor:pointer;font-weight:600;font-size:13px}details#sources[open]>summary.pr-fold{margin-bottom:12px}
 .pr-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
 .pr-head h3{margin:0;flex:1}
 .pr-head form{margin:0}
@@ -128,25 +129,19 @@ a site that blocks automated visits is reported and you can type its price in.</
   {% if state.running %}<p class="muted" id="progress">Updating prices: {{state.done}} of {{state.total}}{% if state.current %}, now {{state.current}}{% endif %}…</p>
   {% elif state.finished %}<p class="muted">Prices last updated at {{state.finished}}.</p>{% endif %}
   {% if rows %}
-  <table class="pr-table"><thead><tr><th>Product</th><th>Buy at</th><th class="num">Market</th><th class="num">Profit</th><th class="num">Margin</th><th>Selling sites</th><th></th></tr></thead><tbody>
+  <table class="pr-table"><thead><tr><th>Product</th><th>Buy at</th><th class="num" title="The middle price across the selling sites that have one">Market</th><th class="num" title="Market minus the cheapest store's price">Profit</th><th class="num">Margin</th><th></th></tr></thead><tbody>
   {% for p, a in rows %}
   <tr id="p-{{p.id}}">
     <td style="white-space:normal;min-width:200px"><b>{{p.name}}</b>
       <div class="pr-sub">{{p.type or 'No type'}}{% if p.sku %} · {{p.sku_label or 'SKU'}} {{p.sku}}{% endif %}{% if p.in_production == false %} · <span class="bad">not in production</span>{% endif %}</div></td>
-    <td>{% if a.best %}<span class="chip best">{{a.best.store}} ${{'{:,.2f}'.format(a.best.price)}}</span>
-      {% for s in a.stores[1:] %}<div class="pr-sub">{{s.store}} ${{'{:,.2f}'.format(s.price)}}</div>{% endfor %}
+    <td>{% if a.best %}<span class="chip best" title="{% for s in a.stores[1:] %}{{s.store}} ${{'{:,.2f}'.format(s.price)}}&#10;{% endfor %}">{{a.best.store}} ${{'{:,.2f}'.format(a.best.price)}}</span>{% if a.stores|length > 1 %} <span class="pr-sub">+{{a.stores|length - 1}}</span>{% endif %}
       {% else %}<span class="muted">No store price</span>{% endif %}</td>
     <td class="num money">{{'$' ~ '{:,.2f}'.format(a.market) if a.market is not none else '-'}}</td>
     <td class="num money {{'pos' if a.profit and a.profit > 0 else ('neg' if a.profit is not none and a.profit < 0 else '')}}">{{ ('+' if a.profit > 0 else ('-' if a.profit < 0 else '')) ~ '$' ~ '{:,.2f}'.format(a.profit|abs) if a.profit is not none else '-'}}</td>
     <td class="num">{{a.margin ~ '%' if a.margin is not none else '-'}}</td>
-    <td><div class="chips">{% for plat in platforms if p.market.get(plat.key) %}{% set m = p.market[plat.key] %}
-      <span class="chip{{' err' if m.error}}" title="{{m.how}}{% if m.count %}, {{m.count}} price{{'s' if m.count != 1}} ${{m.low}}-${{m.high}}{% endif %}, {{m.when}}{% if m.error %}. Last try failed: {{m.error}}{% endif %}">{{plat.name}} ${{'{:,.0f}'.format(m.price)}}</span>
-      {% else %}<span class="muted">None yet</span>{% endfor %}</div></td>
-    <td><div class="acts">
-      <form method="post" action="/products/{{p.id}}/update" data-loader="Looking up resale prices"><input type="hidden" name="ai" value="1"><button class="ghost mini-btn">Update</button></form>
-      <a class="mini-btn" href="?open={{p.id}}#p-{{p.id}}">Details</a></div></td>
+    <td><div class="acts"><a class="mini-btn" href="{{'?' if open == p.id else '?open=' ~ p.id}}#p-{{p.id}}">{{'Close' if open == p.id else 'Details'}}</a></div></td>
   </tr>
-  {% if open == p.id %}<tr class="detail"><td colspan="7"><div class="det">
+  {% if open == p.id %}<tr class="detail"><td colspan="6"><div class="det">
     <div><h4>Stores (what it costs you)</h4>
       {% if p.retail %}<table><tbody>{% for r in p.retail %}<tr>
         <td>{{r.store}}{% if a.best and a.best.idx == loop.index0 %} <span class="pill s-ok">best</span>{% endif %}</td>
@@ -187,6 +182,7 @@ a site that blocks automated visits is reported and you can type its price in.</
         <button class="ghost mini-btn">Save</button></form>
       {% if p.why %}<p class="pr-sub" style="margin:8px 0 0">When added: {{p.why}}</p>{% endif %}
       <div class="acts" style="margin-top:10px">
+        <form method="post" action="/products/{{p.id}}/update" data-loader="Looking up resale prices"><input type="hidden" name="ai" value="1"><button class="ghost mini-btn">Update prices</button></form>
         <form method="post" action="/products/{{p.id}}/similar" data-loader="Searching the stores for similar products"><button class="ghost mini-btn">Find similar products</button></form>
         <form method="post" action="/products/{{p.id}}/remove" data-confirm="Stop tracking {{p.name|e}}?"><button class="ghost mini-btn">Remove</button></form>
       </div>
@@ -194,11 +190,10 @@ a site that blocks automated visits is reported and you can type its price in.</
     </div>
   </div></td></tr>{% endif %}
   {% endfor %}</tbody></table>
-  <p class="pr-sub" style="margin:10px 0 0">Market is the middle price across the selling sites that have one. Profit is market minus the cheapest store's price.</p>
   {% else %}<p class="muted">Nothing tracked yet. Research a product type above, or add one by hand.</p>{% endif %}
 </div>
 
-<div class="panel" id="sources">
+<details class="panel" id="sources"{{' open' if request.args.get('sites')}}><summary class="pr-fold">Selling sites <span class="muted">· {{platforms|length}} sites{% if off %}, {{off|length}} off{% endif %} · test them, turn them on or off, add your own</span></summary>
   <div class="pr-head"><h3>Selling sites</h3>
     <form method="post" action="/products/sources/test" data-loader="Testing each selling site" data-loader-msg="One search per site, a few seconds apart.">
       <button class="ghost">Test sources</button></form>
@@ -234,7 +229,7 @@ a site that blocks automated visits is reported and you can type its price in.</
       <button class="ghost">{{'Replace key' if has_ebay else 'Save key'}}</button>
     </form>
   </details>
-</div>
+</details>
 
 {% if state.running %}<script>setTimeout(() => location.reload(), 5000);</script>{% endif %}
 {% endblock %}

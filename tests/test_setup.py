@@ -244,3 +244,17 @@ def test_switch_to_8b_button(tmp_path, monkeypatch):
     assert "Switch to 8B (faster)" in page and "Switch to 14B" not in page
     c.post("/setup/engine", data={"engine": "ollama", "model": "huihui_ai/qwen3-abliterated:8b"})
     assert "LLM_MODEL=huihui_ai/qwen3-abliterated:8b" in (tmp_path / ".env").read_text()
+
+
+def test_pages_keep_to_the_essentials(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    c = appmod.create_app(str(tmp_path / "s.db")).test_client()
+    market = c.get("/market").get_data(as_text=True)
+    assert 'class="muted intro"' in market and "introq" in market  # explainer folded behind the ?
+    assert '<details class="mk-projd">' in market
+    orders = c.get("/orders").get_data(as_text=True)
+    assert '<details class="more">' in orders and "Backfill whole inboxes" in orders  # under ⋯
+    setup = c.get("/setup").get_data(as_text=True)
+    assert "details.sset" in setup and 'id="tracking"' in setup
+    assert '<details class="bankset" open>' in c.get("/bank").get_data(as_text=True)  # nothing imported yet: open
+    assert 'id="sources"' in c.get("/products").get_data(as_text=True)
