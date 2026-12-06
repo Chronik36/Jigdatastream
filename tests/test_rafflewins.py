@@ -193,3 +193,84 @@ def test_title_by_hand(tmp_path):
     rafflewins.save(con, [rafflewins.parse_win(win_email(href="https://example.com/x"))])
     r = rafflewins.rows(con)[0]
     assert r["product"] == "Made Up Elite Trainer Box" and r["kind"] == "ETB"
+
+
+def _polar(mode="Win Check", draw="Won", product="1x Pokémon Trading Card Game: Made Up Heavy Hitters Premium Collection - Default",
+           email="fake.alias07@icloud.com", title="Successful Checkout :tada:", ts="2025-12-06T02:11:00+00:00"):
+    import json
+    fields = [{"name": "Product", "value": product}, {"name": "Price", "value": "$79.99"},
+              {"name": "Size", "value": "Default"}, {"name": "Site", "value": "Target"},
+              {"name": "Profile", "value": "made up profile 1"}, {"name": "Mode", "value": mode},
+              {"name": "Order Number", "value": "-"}, {"name": "Email", "value": email},
+              {"name": "Proxy", "value": "(hidden)"}, {"name": "Auto Checkout", "value": "Off"}]
+    if draw is not None:
+        fields.append({"name": "Draw", "value": draw})
+    return json.dumps([{"username": "Polar AIO", "embeds": [{"title": title, "fields": fields, "timestamp": ts,
+                                                             "footer": {"text": "Polar AIO"}, "color": 5763719}]}])
+
+
+def _checkouts_db(tmp_path):
+    from jigstream.orderstore import Store
+    con = db.connect(str(tmp_path / "t.db"))
+    Store(con)
+    return con
+
+
+def test_won_win_check_is_a_raffle_win_not_a_checkout(tmp_path):
+    from jigstream import parsers
+    con = _checkouts_db(tmp_path)
+    assert parsers.ingest(con, _polar()) == 1
+    assert con.execute("SELECT COUNT(*) FROM checkouts").fetchone()[0] == 0
+    w = rafflewins.rows(con)[0]
+    assert w["account"] == "fake.alias07@icloud.com" and w["inbox"] == "Polar win check"
+    assert w["product"] == "Pokémon Trading Card Game: Made Up Heavy Hitters Premium Collection"
+    assert w["kind"] == "Premium Collection" and w["status"] == "open"
+    assert parsers.ingest(con, _polar()) == 0  # the same webhook again
+
+
+def test_win_check_without_won_is_dropped(tmp_path):
+    from jigstream import parsers
+    con = _checkouts_db(tmp_path)
+    assert parsers.ingest(con, _polar(draw="Lost")) == 0
+    assert parsers.ingest(con, _polar(draw="Not selected")) == 0
+    assert parsers.ingest(con, _polar(draw=None, title="Win check finished")) == 0
+    assert con.execute("SELECT COUNT(*) FROM checkouts").fetchone()[0] == 0
+    assert rafflewins.rows(con) == []
+
+
+def test_real_checkout_still_goes_to_drops_and_marks_the_win_bought(tmp_path):
+    from jigstream import parsers
+    con = _checkouts_db(tmp_path)
+    parsers.ingest(con, _polar())
+    assert parsers.ingest(con, _polar(mode="Fast", draw=None, ts="2025-12-06T15:00:00+00:00")) == 1
+    assert con.execute("SELECT COUNT(*) FROM checkouts WHERE status = 'success'").fetchone()[0] == 1
+    assert rafflewins.match_checkouts(con) == 1
+    w = rafflewins.rows(con)[0]
+    assert w["status"] == "bought" and w["checkout_bot"] == "Polar"
+
+
+def test_webhook_win_not_doubled_with_the_email_win(tmp_path):
+    from jigstream import parsers
+    con = _checkouts_db(tmp_path)
+    rafflewins.save(con, [rafflewins.parse_win(win_email(to="fake.alias07@icloud.com", href="https://example.com/x",
+                                                         title="Pokémon Trading Card Game: Made Up Heavy...",
+                                                         alt="Pokémon Trading Card Game: Made Up Heavy Hitters Premium Collection"))])
+    assert parsers.ingest(con, _polar()) == 0
+    assert len(rafflewins.rows(con)) == 1
+
+
+def test_win_checks_already_on_drops_are_moved(tmp_path, monkeypatch):
+    import json
+    from jigstream import parsers
+    con = _checkouts_db(tmp_path)
+    for text, fp in ((_polar(), "a"), (_polar(draw="Lost", email="fake.alias08@icloud.com"), "b")):
+        embed = json.loads(text)[0]["embeds"][0]
+        con.execute("INSERT INTO checkouts (fingerprint, bot, status, product, email, ts, raw) VALUES (?,?,?,?,?,?,?)",
+                    (fp, "Polar", "success", "x", "y", embed["timestamp"],
+                     json.dumps({"payload_username": "Polar AIO", "embed": embed})))
+    parsers.ingest(con, _polar(mode="Fast", draw=None, product="Made Up Phone Charger"))
+    assert rafflewins.take_win_checks(con) == (1, 2)
+    assert [r["product"] for r in con.execute("SELECT product FROM checkouts")] == ["Made Up Phone Charger"]
+    assert [w["account"] for w in rafflewins.rows(con)] == ["fake.alias07@icloud.com"]
+    monkeypatch.chdir(tmp_path)
+    assert create_app(str(tmp_path / "t.db")).test_client().get("/drop").status_code == 200

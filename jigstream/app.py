@@ -267,6 +267,7 @@ def create_app(db_path=None):
     @app.get("/")
     def dashboard():
         c = Store(con()).db
+        rafflewins.tidy_win_checks(c)
         years = overview.years(c)
         year = request.args.get("year") if request.args.get("year") in years else years[0]
         return render_template("dashboard.html", s=overview.summary(c, year), years=years)
@@ -286,6 +287,7 @@ def create_app(db_path=None):
 
     @app.get("/checkouts")
     def checkouts():
+        rafflewins.tidy_win_checks(con())  # raffle win checks aren't checkouts
         status = request.args.get("status")
         q = "SELECT * FROM checkouts" + (" WHERE status=?" if status else " WHERE status != 'ignored'") + \
             " ORDER BY ts DESC LIMIT 500"
@@ -322,6 +324,7 @@ def create_app(db_path=None):
 
     @app.get("/stuck")
     def stuck_page():
+        rafflewins.tidy_win_checks(con())
         rows = stuck.cross_reference(Store(con()).db)
         show = request.args.get("show", "stuck")
         keep = {"stuck": ("emailed", "no_email"), "emailed": ("emailed",), "no_email": ("no_email",),
@@ -331,6 +334,7 @@ def create_app(db_path=None):
 
     @app.get("/drop")
     def drop_page():
+        rafflewins.tidy_win_checks(con())
         a = request.args
         site, day, sort = a.get("site") or None, a.get("day") or None, a.get("sort")
         sort = sort if sort in drop.SORTS else "proxy"
