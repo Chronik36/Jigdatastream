@@ -112,6 +112,17 @@ def create_app(db_path=None):
     def con():
         return db.connect(db_path)
 
+    @app.before_request
+    def _win_checks_off_drops():
+        # Raffle win checks read as checkouts by older builds come off Drops, Stuck, Card check, Proxies, profile
+        # counts and the dashboard before any page uses them (once per run).
+        if not app.config.get("WIN_CHECKS_TIDIED"):
+            app.config["WIN_CHECKS_TIDIED"] = True
+            try:
+                rafflewins.tidy_win_checks(con())
+            except Exception:
+                logger.exception("could not take raffle win checks off Drops")
+
     # Email sync calls the local model once per email, so it runs in the background.
     sync_state = {"running": False, "last": None, "full": False, "stop": threading.Event()}
     app.config["SYNC_STATE"] = sync_state

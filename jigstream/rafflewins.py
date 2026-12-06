@@ -9,6 +9,7 @@ Read-only over IMAP (All Mail, which holds the Raffle Wins label, and Spam) of t
 signed in with their app passwords. Page: /raffles (Bot tools > Raffle wins).
 """
 import csv
+import hashlib
 import email
 import imaplib
 import io
@@ -295,7 +296,9 @@ def setup(con):
 NEW_COLUMNS = [("shop_link", "TEXT NOT NULL DEFAULT ''"), ("product_by_hand", "INTEGER NOT NULL DEFAULT 0"),
                ("order_id", "INTEGER"), ("order_number", "TEXT NOT NULL DEFAULT ''"),
                ("order_status", "TEXT NOT NULL DEFAULT ''"), ("order_by_hand", "INTEGER NOT NULL DEFAULT 0"),
-               ("link_checked", "INTEGER NOT NULL DEFAULT 0")]
+               ("link_checked", "INTEGER NOT NULL DEFAULT 0"),
+               # the bot's own "Successful Checkout" webhook for this win (Drops), when the order email isn't in yet
+               ("checkout_id", "INTEGER"), ("checkout_bot", "TEXT NOT NULL DEFAULT ''")]
 
 
 def ensure(con):
@@ -350,7 +353,8 @@ CANCELLED = ("cancelled", "refunded", "returned")
 
 def status(row, now=None):
     """bought / due (deadline still ahead) / missed (deadline passed) / open (no deadline read)."""
-    if row["bought"] or (row.get("order_id") and row.get("order_status") not in CANCELLED):
+    if row["bought"] or (row.get("order_id") and row.get("order_status") not in CANCELLED) \
+            or (row.get("checkout_id") and not row.get("order_id")):
         return "bought"
     if not row["deadline"]:
         return "open"
@@ -376,7 +380,8 @@ def checkout_day(w):
     if not w["deadline"]:
         return ("9999", "No deadline read")
     d = datetime.fromisoformat(w["deadline"])
-    return (d.date().isoformat(), f"Purchase deadline {d:%a %b} {d.day}")
+    year = "" if d.year == datetime.now().year else f", {d.year}"
+    return (d.date().isoformat(), f"Purchase deadline {d:%a %b} {d.day}{year}")
 
 
 def product_key(title):
@@ -402,12 +407,15 @@ def grouped(wins, by="product"):
     product: one section per product (soonest deadline first). date: per deadline day, then product.
     account: per account, then product."""
     heads = products(wins)
-    order = lambda ws: sorted(ws, key=lambda w: (w["deadline"] or "9999", w["account"]))
+    rank = {"due": 0, "open": 0, "bought": 1, "missed": 2}
+    order = lambda ws: sorted(ws, key=lambda w: (rank.get(w.get("status"), 0), w["deadline"] or "9999", w["account"]))
     if by == "product":
         sec = {}
         for w in wins:
             sec.setdefault(heads[w["id"]], []).append(w)
-        return [(h, ws[0]["type"], [("", order(ws))]) for h, ws in sorted(sec.items(), key=lambda kv: (_soonest(kv[1]), kv[0]))]
+        first = lambda ws: (min((rank.get(w.get("status"), 0) for w in ws), default=0),
+                            _soonest([w for w in ws if w.get("status") in ("due", "open")] or ws))
+        return [(h, ws[0]["type"], [("", order(ws))]) for h, ws in sorted(sec.items(), key=lambda kv: (first(kv[1]), kv[0]))]
     sec = {}
     for w in wins:
         key = checkout_day(w) if by == "date" else (w["account"].lower(), w["account"] or "(no address)")
@@ -417,6 +425,29 @@ def grouped(wins, by="product"):
         subs = sorted(prods.items(), key=lambda kv: (_soonest(kv[1]), kv[0]))
         out.append((label, f"{sum(len(ws) for _, ws in subs)} win(s)", [(h, order(ws)) for h, ws in subs]))
     return out
+
+
+# What a win's card opens to (everything that isn't product, date and status).
+SHEET_FIELDS = ("id", "product", "product_full", "type", "account", "first_name", "received", "deadline", "deadline_text",
+                "status", "bought", "order_id", "order_number", "order_status", "checkout_id", "checkout_bot", "tcin",
+                "inbox")
+
+
+def short_title(title):
+    """A title without the "Pokémon Trading Card Game:" every one of them starts with, for compact cards."""
+    return _PREFIX.sub("", title or "").strip() or (title or "")
+
+
+def summary(wins):
+    """(status, soonest deadline, words) for a product card: to buy wins first, then all bought, then missed."""
+    tobuy = [w for w in wins if w["status"] in ("due", "open")]
+    if tobuy:
+        due = sorted(w["deadline"] for w in tobuy if w["deadline"])
+        return "tobuy", (due[0] if due else ""), f"{len(tobuy)} to buy"
+    if all(w["status"] == "bought" for w in wins):
+        return "bought", "", "Bought" if len(wins) == 1 else f"All {len(wins)} bought"
+    bought = sum(1 for w in wins if w["status"] == "bought")
+    return "missed", "", f"{bought} bought · {len(wins) - bought} missed" if bought else "Missed"
 
 
 def set_bought(con, win_id, bought=True):
@@ -457,6 +488,118 @@ def export(wins, sep=","):
     writer.writerow(COLUMNS)
     writer.writerows(table(wins))
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Wins a bot reported (Polar "Win Check" webhooks with Draw "Won")
+
+def win_from_webhook(rec):
+    """A raffle win from a parsed bot win-check webhook (parsers.parse_embed), or None."""
+    account = (rec.get("email") or "").strip().lower()
+    product = re.sub(r"^\s*\d+\s*x\s+", "", _clean(rec.get("product") or ""), flags=re.I)
+    size = _clean(rec.get("size") or "")
+    for tail in {size, "Default"} - {""}:  # "... Premium Collection - Default"
+        product = re.sub(r"\s+-\s+" + re.escape(tail) + r"\s*$", "", product, flags=re.I)
+    product = product.strip()
+    if not account and not product:
+        return None
+    full = not ELLIPSIS.search(product)
+    product = ELLIPSIS.sub("…", product)
+    line, kind = product_type(product)
+    when = rec.get("ts") or ""
+    key = "|".join([rec.get("bot") or "", account, product_key(product), when])
+    return {"message_id": "<win-check:" + hashlib.sha1(key.encode()).hexdigest()[:24] + ">",
+            "account": account, "inbox": f"{rec.get('bot') or 'Bot'} win check", "first_name": "",
+            "product": product, "product_full": int(full), "tcin": "", "shop_link": "",
+            "line": line, "kind": kind, "type": " ".join(x for x in (line, kind) if x) or "Unknown",
+            "deadline_text": "", "deadline": "", "received": when}
+
+
+def save_webhook_win(con, rec):
+    """Add a bot-reported win, unless the same account already has this product as a win (Target's own email
+    usually says it too, with the deadline). Returns 1 when added."""
+    w = win_from_webhook(rec)
+    if not w:
+        return 0
+    ensure(con)
+    if con.execute("SELECT 1 FROM raffle_wins WHERE message_id = ?", (w["message_id"],)).fetchone():
+        return 0
+    key = product_key(w["product"])
+    for r in con.execute("SELECT product FROM raffle_wins WHERE lower(account) = ?", (w["account"],)).fetchall():
+        k = product_key(r["product"])
+        if key and k and (k == key or k.startswith(key) or key.startswith(k)):
+            return 0
+    return save(con, [w])
+
+
+def take_win_checks(con):
+    """Win-check webhooks stored as checkouts before they were told apart: take them off Drops, keeping the Won ones
+    as raffle wins. Returns (wins added, checkouts removed)."""
+    from . import parsers
+    try:
+        stored = con.execute("SELECT id, raw FROM checkouts WHERE raw LIKE '%heck%' OR raw LIKE '%raw%'").fetchall()
+    except Exception:
+        return 0, 0
+    added = removed = 0
+    declines = 0
+    for row in stored:
+        try:
+            raw = json.loads(row["raw"] or "{}")
+        except ValueError:
+            continue
+        embed = raw.get("embed") if isinstance(raw, dict) else None
+        if not isinstance(embed, dict):
+            continue
+        rec = parsers.parse_embed({"username": raw.get("payload_username")}, embed)
+        if not rec["win_check"]:
+            continue
+        if rec["won"]:
+            added += save_webhook_win(con, rec)
+        declines += rec["status"] == "decline"
+        for table in ("checkout_verdicts",):
+            try:
+                con.execute(f"DELETE FROM {table} WHERE checkout_id = ?", (row["id"],))
+            except Exception:
+                pass
+        con.execute("DELETE FROM checkouts WHERE id = ?", (row["id"],))
+        removed += 1
+    reopened = _undo_cancels(con) if declines else 0
+    if removed:
+        logger.info("win checks: %d taken off Drops, %d kept as raffle wins, %d order(s) no longer cancelled by them",
+                    removed, added, reopened)  # counts only
+    return added, removed
+
+
+def _undo_cancels(con):
+    """Orders cancelled only because of a bot decline that is gone now (a win check read as one): open again."""
+    from . import cancels
+    try:
+        gone = []
+        for o in con.execute("SELECT * FROM tracked_orders WHERE shipping_status = 'cancelled'"
+                             " AND COALESCE(status_manual, 0) = 0 AND COALESCE(cancel_why, '') <> ''").fetchall():
+            why = json.loads(o["cancel_why"] or "[]")
+            if why and all(str(w).endswith(" decline") for w in why):
+                gone.append(dict(o))
+        if not gone:
+            return 0
+        still = set()
+        for signals in (cancels._email_signals(con, gone), cancels._bot_signals(con, gone),
+                        cancels._card_signals(con, gone)):
+            still |= set(signals)
+    except Exception:
+        logger.exception("could not re-check cancels after taking win checks off Drops")
+        return 0
+    n = 0
+    for o in gone:
+        if o["id"] not in still:
+            con.execute("UPDATE tracked_orders SET shipping_status = 'ordered', cancel_why = NULL WHERE id = ?", (o["id"],))
+            n += 1
+    return n
+
+
+def tidy_win_checks(con):
+    """take_win_checks once per database per run (pages call this on load)."""
+    return db.setup_once(con, "raffle_win_checks", take_win_checks)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -545,6 +688,42 @@ def match_orders(con):
             con.execute("UPDATE raffle_wins SET product=?, product_full=1 WHERE id=?", (_clean(best_name)[:300], w["id"]))
     _retype(con)
     return matched
+
+
+def match_checkouts(con):
+    """Link wins to the bot's own successful checkout of them (same account email, product fits, after the win), so
+    a win counts as bought as soon as the bot checks it out, before Target's order email comes in."""
+    ensure(con)
+    try:
+        found = con.execute("SELECT id, bot, product, email, ts FROM checkouts WHERE status = 'success'"
+                            " AND COALESCE(email, '') <> ''").fetchall()
+    except Exception:
+        return 0
+    by_email = {}
+    for c in found:
+        by_email.setdefault(c["email"].strip().lower(), []).append(c)
+    used, n = set(), 0
+    for w in con.execute("SELECT * FROM raffle_wins ORDER BY deadline, received").fetchall():
+        start = _day(w["received"], -1) if w["received"] else ""
+        end = _day(w["deadline"], 1) if w["deadline"] else (_day(w["received"], 8) if w["received"] else "")
+        best, best_score = None, 0.6
+        for c in by_email.get(w["account"].lower(), []):
+            when = (c["ts"] or "")[:10]
+            if c["id"] in used or (when and ((start and when < start) or (end and when > end))):
+                continue
+            name = re.sub(r"^\s*\d+\s*x\s+", "", _clean(c["product"] or ""), flags=re.I)
+            score = name_score(w["product"], name) or name_score(name, w["product"])
+            if score > best_score:
+                best, best_score = c, score
+        if best is None:
+            if w["checkout_id"]:
+                con.execute("UPDATE raffle_wins SET checkout_id = NULL, checkout_bot = '' WHERE id = ?", (w["id"],))
+            continue
+        used.add(best["id"])
+        n += 1
+        con.execute("UPDATE raffle_wins SET checkout_id = ?, checkout_bot = ? WHERE id = ?",
+                    (best["id"], best["bot"] or "", w["id"]))
+    return n
 
 
 def link_order(con, win_id, order_id):
@@ -727,6 +906,7 @@ def _run(db_path, config, days):
         state.update(inbox="the full product titles")
         fill_titles(con)
         matched = match_orders(con)
+        match_checkouts(con)
         state.update(done=f"Found {len(wins)} win(s), {new} new; {matched} matched to an order.")
     except Exception as e:
         logger.exception("raffle scan failed")
@@ -751,7 +931,9 @@ def _blueprint():
         show = request.args.get("show", "all")
         show = show if show in ("all", "tobuy", "due", "bought", "missed", "open") else "all"
         c = con()
+        tidy_win_checks(c)
         match_orders(c)  # orders the sync found since the last visit
+        match_checkouts(c)
         everything = rows(c)
         wins = [w for w in everything if show == "all" or w["status"] == show
                 or (show == "tobuy" and w["status"] in ("due", "open"))]
@@ -760,9 +942,11 @@ def _blueprint():
         counts = {k: sum(1 for w in everything if w["status"] == k) for k in ("due", "open", "bought", "missed")}
         counts["tobuy"] = counts["due"] + counts["open"]
         soonest = min((w["deadline"] for w in everything if w["status"] == "due"), default="")
+        info = {w["id"]: {k: w.get(k) for k in SHEET_FIELDS} for w in wins}
         return render_template("raffles.html", groups=groups, by=by, show=show, counts=counts, total=len(everything),
                                accounts=len({w["account"] for w in everything}), soonest=soonest, state=state,
-                               tsv=export(wins, "\t"), inboxes=len(Config.from_env().accounts), now=datetime.now(timezone.utc))
+                               tsv=export(wins, "\t"), inboxes=len(Config.from_env().accounts), info=info,
+                               summary=summary, short=short_title, now=datetime.now(timezone.utc))
 
     @bp.post("/raffles/scan")
     def start_scan():

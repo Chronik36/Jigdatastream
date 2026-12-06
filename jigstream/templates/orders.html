@@ -12,8 +12,7 @@
 <script>document.querySelectorAll('.ostats .ns').forEach(n => n.addEventListener('click', e => { e.preventDefault(); location.href = n.dataset.href; }));</script>
 {% if not configured %}<div class="flash">No inbox connected yet. <a href="/setup">Add one on the Setup page</a> to start finding orders.</div>{% endif %}
 {% include "sync.html" %}
-{% if accounts %}<p class="muted">{% for a in accounts %}{{a.address}}: synced {{(a.last_synced_at or "never")[:16]|replace("T", " ")}}{% if a.backfilled_at %}, whole mailbox done{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
-{% if days %}<div class="thead" style="margin:18px 0 0"><h3 style="margin:0">By drop date</h3><div class="tact"><a class="btn ghost" href="/orders?day=all">Every order ›</a></div></div>
+{% if days %}<div class="thead" style="margin:18px 0 8px"><h3 style="margin:0">By drop date</h3><div class="tact"><a class="btn ghost" href="/orders?day=all">Every order ›</a></div></div>
 {{ day_cards(days, "/orders?day=", day_groups) }}
 {% else %}<input id="q" data-param="q" value="{{request.args.get('q', '')}}" placeholder="Search retailer, item, tracking, address" size="40">
 <select id="f" data-filter data-param="status"><option value="">All statuses</option>{% for s, n in status_counts.items() %}<option value="{{s}}" {{"selected" if request.args.get("status") == s}}>{{s|status_label}} ({{n}})</option>{% endfor %}</select>

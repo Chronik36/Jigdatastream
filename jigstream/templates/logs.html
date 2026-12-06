@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block body %}
 <h2>Logs</h2>
-<p class="muted">What the app, syncs, the AI model and the installer have been doing, newest at the bottom.
+<p class="muted intro">What the app, syncs, the AI model and the installer have been doing, newest at the bottom.
 App passwords are always hidden. If something goes wrong, send the logs to the developer (you'll see what's included first) or download them.</p>
 <p>{% for f in files %}<a href="/logs?file={{f}}" {% if f == name %}style="font-weight:bold"{% endif %}>{{f}}</a> &nbsp; {% endfor %}
 <a href="/logs/download"><button class="ghost">Download all logs (.zip)</button></a>

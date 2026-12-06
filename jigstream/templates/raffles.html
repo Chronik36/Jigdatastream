@@ -1,138 +1,203 @@
 {% extends "base.html" %}{% block body %}
 <style>
-.phead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.phead h2{margin:0;flex:1}.phead form{margin:0}
-.rw-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 14px}.rw-tools form{margin:0}
-.rw-by{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px}
-.rw-by a{padding:4px 12px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted)}.rw-by a.on{color:var(--accent);background:var(--accent-soft)}
-.rw-sec{margin:0 0 14px;padding:0;overflow:hidden}
-.rw-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:12px 14px;border-bottom:1px solid var(--line)}
-.rw-head h3{margin:0;font-size:15px;flex:1 1 260px;min-width:0}.rw-head .chip{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
-.rw-head .n{font-size:12px;color:var(--muted)}
-.rw-sub{padding:8px 14px 2px;font-size:12px;font-weight:600;color:var(--muted)}
-.rw{display:grid;grid-template-columns:auto minmax(0,1.4fr) minmax(0,1fr) auto auto;align-items:center;gap:6px 12px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:13px}
-.rw:last-child{border-bottom:0}
-.rw .who{min-width:0}.rw .who b{font-weight:600;word-break:break-all}.rw .who small,.rw .what small{display:block;color:var(--muted)}
-.rw .what{min-width:0}
-.rw.bought{opacity:.55}.rw.missed .timer{color:var(--red,#ef4444)}
-.rw .chk{width:18px;height:18px;margin:0;cursor:pointer}
-.order{font-size:12px;padding:3px 9px;border-radius:8px;border:1px solid var(--line-2);white-space:nowrap;color:var(--muted)}
-.order.ok{border-color:var(--green);color:var(--green)}.order.bad{border-color:var(--red,#ef4444);color:var(--red,#ef4444)}
-.timer{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;color:var(--accent)}
-.timer.soon{color:var(--orange,#f59e0b)}.timer.urgent{color:var(--red,#ef4444)}.timer.over{color:var(--muted);font-weight:400}
-.more{background:none;border:0;padding:2px 6px;font-size:18px;line-height:1;color:var(--muted);cursor:pointer}
-@media (max-width:760px){.rw{grid-template-columns:auto minmax(0,1fr) auto}.rw .what{grid-column:2/4}.rw .ordc{grid-column:2/3}}
-dialog.rwd{width:min(560px,94vw)}dialog.rwd form{margin:0}dialog.rwd label{display:grid;gap:4px;margin:0 0 10px;font-weight:600}
-dialog.rwd input[type=text]{margin:0;width:100%}.rwd .ol{display:grid;gap:6px;margin:6px 0 10px}
-.rwd .ol button{text-align:left;font-size:12px;padding:6px 10px;background:none;border:1px solid var(--line-2);color:inherit}
+.rh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}.rh h2{margin:0;flex:1 1 auto}.rh form{margin:0}
+.rh select{margin:0;padding:5px 8px;font-size:13px;width:auto}.rh button,.rh .button{padding:6px 12px;font-size:13px}
+.rf{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.rf a{padding:4px 12px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted);font-size:13px}
+.rf a b{color:var(--text,inherit);margin-left:4px}.rf a.on{color:var(--accent);background:var(--accent-soft);border-color:transparent}
+.rnote{font-size:12px;margin:0 0 10px}
+.rsec{margin:14px 0 6px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.rl{display:grid;gap:6px}
+.rc,.rp>summary{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px;
+  border:1px solid var(--line);border-radius:10px;background:var(--panel,transparent);cursor:pointer;font-size:13px;text-align:left;width:100%;color:inherit}
+.rc:hover,.rp>summary:hover{border-color:var(--line-2)}
+.rp>summary{list-style:none}.rp>summary::-webkit-details-marker{display:none}
+.rp[open]>summary{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.rp .in{border:1px solid var(--line);border-top:0;border-radius:0 0 10px 10px;padding:6px;display:grid;gap:4px}
+.rp .in .rc{border-color:transparent;padding:7px 8px}.rp .in .rc:hover{border-color:var(--line)}
+.t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.d{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.d.timer{font-weight:700;color:var(--accent)}.d.soon{color:var(--orange,#f59e0b)}.d.urgent{color:var(--red,#ef4444)}
+.s{font-size:11px;padding:2px 9px;border-radius:999px;white-space:nowrap;border:1px solid currentColor}
+.s.tobuy,.s.due,.s.open{color:var(--orange,#f59e0b)}.s.bought{color:var(--green)}.s.missed{color:var(--muted)}
+.rc.bought .t,.rc.missed .t{opacity:.7}
+dialog.rs{width:min(520px,94vw);padding:0}.rs .hd{padding:16px 18px 10px;border-bottom:1px solid var(--line)}
+.rs .hd h3{margin:0 0 6px;font-size:16px;font-weight:600;color:var(--text);text-transform:none;letter-spacing:-.01em;display:block}.rs .bd{padding:12px 18px;display:grid;gap:8px;font-size:13px}
+.rs dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:0}.rs dt{color:var(--muted)}.rs dd{margin:0;word-break:break-word}
+.rs .ft{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:10px 18px 16px}
+.rs details{border-top:1px solid var(--line);padding-top:8px}.rs summary{cursor:pointer;color:var(--muted)}
+.rs label{display:grid;gap:4px;margin:8px 0;font-weight:600}.rs input[type=text]{margin:0;width:100%}
+.rs .ol{display:grid;gap:5px;margin:6px 0}.rs .ol button{text-align:left;font-size:12px;padding:6px 10px;background:none;border:1px solid var(--line-2);color:inherit}
+.rmore{position:relative}.rmore>div{display:none;position:absolute;right:0;top:110%;z-index:5;min-width:190px;padding:6px;border:1px solid var(--line-2);border-radius:10px;background:var(--panel,#111)}
+.rmore.open>div{display:grid;gap:4px}.rmore>div a,.rmore>div button{text-align:left;font-size:13px;padding:6px 10px;background:none;border:0;color:inherit}
 textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
 </style>
-<div class="phead"><h2>Target raffle wins</h2>
-<form method="post" action="/raffles/scan"><button {{'disabled' if state.running or not inboxes}}>{{ 'Scanning…' if state.running else 'Scan my inboxes' }}</button></form></div>
-<p class="muted">Every “You were selected in the drawing!” email from Target in your inboxes (All Mail, the Raffle Wins label and Spam). When the Target order
-confirmation for a win comes in (same account, same product), it's linked here and the win counts as bought.</p>
-{% if not inboxes %}<p class="bad">Add an inbox in <a href="/setup">Setup</a> first.</p>{% endif %}
-{% if state.running %}<p id="rw-run" class="muted">Reading {{state.inbox or "your inboxes"}}…</p>{% elif state.done %}<p class="muted">{{state.done}}</p>{% endif %}
-{% for p in state.problems %}<p class="bad">{{p}}</p>{% endfor %}
 
-<div class="stats">
-<a class="card{{' on' if show == 'all'}}" href="/raffles?by={{by}}">Wins <b>{{total}}</b></a>
-<a class="card{{' bad' if counts.tobuy}}{{' on' if show == 'tobuy'}}" href="/raffles?show=tobuy&by={{by}}">Still to buy <b>{{counts.tobuy}}</b></a>
-<a class="card ok{{' on' if show == 'bought'}}" href="/raffles?show=bought&by={{by}}">Bought <b>{{counts.bought}}</b></a>
-<a class="card{{' on' if show == 'missed'}}" href="/raffles?show=missed&by={{by}}">Missed <b>{{counts.missed}}</b></a>
-<a class="card" href="/raffles?by=account">Accounts <b>{{accounts}}</b></a></div>
-
-<div class="rw-tools">
-<div class="rw-by">Group by
-<a href="/raffles?show={{show}}" class="{{'on' if by == 'product'}}">Product</a>
-<a href="/raffles?show={{show}}&by=date" class="{{'on' if by == 'date'}}">Purchase deadline</a>
-<a href="/raffles?show={{show}}&by=account" class="{{'on' if by == 'account'}}">Account</a></div>
-<span style="flex:1"></span>
-<a class="button" href="/raffles/export.csv?show={{show}}">Export CSV</a>
-<button type="button" id="rw-copy">Copy for Google Sheets</button>
-<textarea class="tsv" id="rw-tsv" readonly>{{tsv}}</textarea>
+<div class="rh"><h2>Raffle wins</h2>
+  <select onchange="location.href='/raffles?show={{show}}' + (this.value ? '&by=' + this.value : '')" title="Group by">
+    <option value="" {{'selected' if by == 'product'}}>By product</option>
+    <option value="date" {{'selected' if by == 'date'}}>By deadline</option>
+    <option value="account" {{'selected' if by == 'account'}}>By account</option></select>
+  <form method="post" action="/raffles/scan"><button {{'disabled' if state.running or not inboxes}}>{{ 'Scanning…' if state.running else 'Scan' }}</button></form>
+  <div class="rmore" id="rmenu"><button type="button" class="ghost" title="More">⋯</button><div>
+    <a href="/raffles/export.csv?show={{show}}">Export CSV</a>
+    <button type="button" id="rw-copy">Copy for Google Sheets</button></div></div>
+  <textarea class="tsv" id="rw-tsv" readonly>{{tsv}}</textarea>
 </div>
 
-{% if not groups %}<p class="muted">{{ 'No wins found yet. Press Scan my inboxes.' if not total else 'Nothing here.' }}</p>{% endif %}
-{% for head, note, subs in groups %}<div class="panel rw-sec">
-<div class="rw-head"><h3>{{head}}</h3>{% if by == 'product' %}<span class="chip">{{note}}</span>{% set ws = subs[0][1] %}
-<span class="n">{{ws|length}} win{{'s' if ws|length != 1}} · {{ ws|selectattr('status', 'equalto', 'bought')|list|length }} bought</span>{% else %}<span class="n">{{note}}</span>{% endif %}</div>
-{% for sub, wins in subs %}{% if sub %}<div class="rw-sub">{{sub}}</div>{% endif %}
-{% for w in wins %}<div class="rw {{w.status}}" data-id="{{w.id}}" data-title="{{w.product}}" data-type="{{w.type}}">
-  <form method="post" action="/raffles/{{w.id}}/bought" style="margin:0"><input type="hidden" name="bought" value="{{0 if w.bought else 1}}">
-    <input class="chk" type="checkbox" title="{{ 'Bought: the order confirmation is linked' if w.order_id and not w.bought and w.status == 'bought' else 'Bought' }}" {{'checked' if w.status == 'bought'}} {{'disabled' if w.order_id and not w.bought and w.status == 'bought'}} onchange="this.form.submit()"></form>
-  <div class="who"><b>{{w.account or "(no address)"}}</b><small>{{ "Hi, " ~ w.first_name if w.first_name }}{% if w.received %} · won {{w.received[:10]}}{% endif %}</small></div>
-  <div class="what">{% if by != 'product' or not w.product_full %}{% if w.tcin %}<a href="https://www.target.com/p/-/A-{{w.tcin}}" target="_blank" rel="noopener">{{w.product or "Unknown product"}}</a>{% else %}{{w.product or "Unknown product"}}{% endif %}{% if not w.product_full %}<small>Title cut short: tap ⋯ to fix</small>{% endif %}{% endif %}
-    {% if w.deadline and w.status != "bought" %}<span class="timer" data-left="{{w.deadline}}"></span>{% elif w.status == "bought" %}<small>Bought</small>{% else %}<small>{{w.deadline_text or "No deadline read"}}</small>{% endif %}</div>
-  <div class="ordc">{% if w.order_id %}<a class="order {{'bad' if w.order_status in ('cancelled', 'refunded', 'returned') else 'ok'}}" href="/orders?q={{w.order_number|urlencode}}&day=all" title="The order confirmation for this win">Order {{w.order_number or "found"}}{% if w.order_status %} · {{w.order_status|replace('_', ' ')}}{% endif %}</a>
-    {% else %}<span class="order" title="No Target order confirmation sent to this account matches this product yet">No order yet</span>{% endif %}</div>
-  <button type="button" class="more" title="Fix title, type or order" data-edit="{{w.id}}">⋯</button>
-</div>{% endfor %}{% endfor %}
-</div>{% endfor %}
+<div class="rf">
+<a class="{{'on' if show == 'tobuy'}}" href="/raffles?show=tobuy&by={{by}}">To buy<b>{{counts.tobuy}}</b></a>
+<a class="{{'on' if show == 'bought'}}" href="/raffles?show=bought&by={{by}}">Bought<b>{{counts.bought}}</b></a>
+<a class="{{'on' if show == 'missed'}}" href="/raffles?show=missed&by={{by}}">Missed<b>{{counts.missed}}</b></a>
+<a class="{{'on' if show == 'all'}}" href="/raffles?by={{by}}">All<b>{{total}}</b></a>
+</div>
+{% if not inboxes %}<p class="bad rnote">Add an inbox in <a href="/setup">Setup</a> first.</p>{% endif %}
+{% if state.running %}<p id="rw-run" class="muted rnote">Reading {{state.inbox or "your inboxes"}}…</p>{% elif state.done %}<p class="muted rnote">{{state.done}}</p>{% endif %}
+{% for p in state.problems %}<p class="bad rnote">{{p}}</p>{% endfor %}
+{% if not groups %}<p class="muted">{{ 'No wins yet. Press Scan to read your inboxes.' if not total else 'Nothing here.' }}</p>{% endif %}
 
-<dialog class="rwd" id="rw-dlg"><div style="padding:16px 20px">
-<h3 style="margin:0 0 12px">Fix this win</h3>
-<label>Product title<input type="text" id="rw-title"></label>
-<label>Product type<input type="text" id="rw-type"></label>
-<div><b>Order</b><div class="ol" id="rw-orders"><span class="muted">Loading…</span></div></div>
-<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="rw-cancel" class="ghost">Cancel</button><button type="button" id="rw-save">Save</button></div>
-</div></dialog>
+{% macro when(w) -%}
+  {%- if w.status == 'due' and w.deadline %}<span class="d timer" data-public data-left="{{w.deadline}}"></span>
+  {%- elif w.status == 'missed' %}<span class="d" data-public>Ended {{ w.deadline[5:10]|replace('-', '/') if w.deadline else '' }}</span>
+  {%- else %}<span class="d" data-public>Won {{ w.received[5:10]|replace('-', '/') if w.received else '' }}</span>{% endif %}
+{%- endmacro %}
+{% macro status(w) -%}<span class="s {{w.status}}">{{ {'due': 'To buy', 'open': 'To buy', 'bought': 'Bought', 'missed': 'Missed'}[w.status] }}</span>{%- endmacro %}
+
+{% if by == 'product' %}<div class="rl">
+{% for head, kind, subs in groups %}{% set ws = subs[0][1] %}{% set st, soon, words = summary(ws) %}
+<details class="rp">
+  <summary><span class="t" data-public title="{{head}}">{{ short(head) }}</span>
+    {% if soon %}<span class="d timer" data-public data-left="{{soon}}"></span>{% else %}<span class="d" data-public>{{ws|length}} win{{'s' if ws|length != 1}}</span>{% endif %}
+    <span class="s {{st}}">{{words}}</span></summary>
+  <div class="in">{% for w in ws %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">
+    <span class="t">{{w.account or "(no address)"}}</span>{{ when(w) }}{{ status(w) }}</button>{% endfor %}</div>
+</details>{% endfor %}</div>
+{% else %}
+{% for head, note, subs in groups %}<div class="rsec">{{head}}</div><div class="rl">
+{% for sub, ws in subs %}{% for w in ws %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">
+  <span class="t" data-public title="{{w.product}}">{{ short(w.product) or "Unknown product" }}</span>{{ when(w) }}{{ status(w) }}</button>{% endfor %}{% endfor %}
+</div>{% endfor %}
+{% endif %}
+
+<dialog class="rs" id="rs">
+  <div class="hd"><h3 id="rs-product" data-public></h3><span id="rs-status"></span> <span class="d" id="rs-left" data-public></span></div>
+  <div class="bd">
+    <dl>
+      <dt>Account</dt><dd id="rs-account"></dd>
+      <dt>Name</dt><dd id="rs-name"></dd>
+      <dt>Type</dt><dd id="rs-type" data-public></dd>
+      <dt>Won</dt><dd id="rs-won" data-public></dd>
+      <dt>Deadline</dt><dd id="rs-deadline" data-public></dd>
+      <dt>Order</dt><dd id="rs-order" data-public></dd>
+      <dt>Found in</dt><dd id="rs-from"></dd>
+    </dl>
+    <details id="rs-fix"><summary>Fix title, type or order</summary>
+      <label>Product title<input type="text" id="rs-title-in"></label>
+      <label>Product type<input type="text" id="rs-type-in"></label>
+      <b>Order</b><div class="ol" id="rs-orders"></div>
+    </details>
+  </div>
+  <div class="ft">
+    <a class="button ghost" id="rs-target" target="_blank" rel="noopener">Open on Target</a>
+    <button type="button" class="ghost" id="rs-bought"></button>
+    <button type="button" class="ghost" id="rs-close">Close</button>
+    <button type="button" id="rs-save" style="display:none">Save</button>
+  </div>
+</dialog>
+<script type="application/json" id="rw-info">{{ info|tojson }}</script>
 
 <script>
 (function(){
+  var info = JSON.parse(document.getElementById("rw-info").textContent);
+  function left(iso){
+    var s = Math.floor((new Date(iso) - Date.now()) / 1000);
+    if (s <= 0) return ["Time's up", "d"];
+    var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    var p = function(n){ return (n < 10 ? "0" : "") + n; };
+    return [(d ? d + "d " : "") + p(h) + ":" + p(m) + ":" + p(x) + " left", "d timer" + (s < 3 * 3600 ? " urgent" : s < 12 * 3600 ? " soon" : "")];
+  }
   function tick(){
-    var t = Date.now();
-    document.querySelectorAll("[data-left]").forEach(function(el){
-      var left = Math.floor((new Date(el.dataset.left) - t) / 1000);
-      if (left <= 0) { el.textContent = "Time's up"; el.className = "timer over"; return; }
-      var d = Math.floor(left / 86400), h = Math.floor(left % 86400 / 3600), m = Math.floor(left % 3600 / 60), s = left % 60;
-      var pad = function(n){ return (n < 10 ? "0" : "") + n; };
-      el.textContent = (d ? d + "d " : "") + pad(h) + ":" + pad(m) + ":" + pad(s) + " left";
-      el.className = "timer" + (left < 3 * 3600 ? " urgent" : left < 12 * 3600 ? " soon" : "");
-    });
+    document.querySelectorAll("[data-left]").forEach(function(el){ var v = left(el.dataset.left); el.textContent = v[0]; el.className = v[1]; });
   }
   tick(); setInterval(tick, 1000);
 
-  var dlg = document.getElementById("rw-dlg"), cur = null, orig = {};
   function post(url, data){
     var f = new FormData(); Object.keys(data).forEach(function(k){ f.append(k, data[k]); });
     return fetch(url, {method: "POST", body: f, headers: {"X-Requested-With": "fetch"}});
   }
-  document.querySelectorAll("[data-edit]").forEach(function(b){
-    b.onclick = function(){
-      var row = b.closest(".rw"); cur = b.dataset.edit;
-      orig = {title: row.dataset.title, type: row.dataset.type};
-      document.getElementById("rw-title").value = orig.title;
-      document.getElementById("rw-type").value = orig.type;
-      var box = document.getElementById("rw-orders"); box.innerHTML = '<span class="muted">Loading…</span>';
-      dlg.showModal();
-      fetch("/raffles/" + cur + "/orders").then(function(r){ return r.json(); }).then(function(d){
-        box.innerHTML = "";
-        d.orders.forEach(function(o){
-          var x = document.createElement("button"); x.type = "button";
-          x.textContent = "Order " + (o.order_number || "?") + " · " + o.date + " · " + (o.status || "") + (o.items ? " · " + o.items : "");
-          x.onclick = function(){ post("/raffles/" + cur + "/order", {order_id: o.id}).then(function(){ location.reload(); }); };
-          box.appendChild(x);
-        });
-        if (!d.orders.length) { var p = document.createElement("span"); p.className = "muted"; p.textContent = "No Target orders sent to this account yet."; box.appendChild(p); }
-        var none = document.createElement("button"); none.type = "button"; none.textContent = "None of these (unlink)";
-        none.onclick = function(){ post("/raffles/" + cur + "/order", {order_id: ""}).then(function(){ location.reload(); }); };
-        box.appendChild(none);
+  function day(iso){ return iso ? new Date(iso).toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}) : ""; }
+  var words = {due: "To buy", open: "To buy", bought: "Bought", missed: "Missed"};
+  var dlg = document.getElementById("rs"), cur = null;
+  function set(id, text){ document.getElementById(id).textContent = text || "—"; }
+  function open(w){
+    cur = w;
+    set("rs-product", w.product || "Unknown product");
+    var st = document.getElementById("rs-status"); st.className = "s " + w.status; st.textContent = words[w.status];
+    var l = document.getElementById("rs-left");
+    if (w.status === "due" && w.deadline) { l.dataset.left = w.deadline; } else { delete l.dataset.left; l.textContent = ""; }
+    tick();
+    set("rs-account", w.account); set("rs-name", w.first_name); set("rs-type", w.type);
+    set("rs-won", day(w.received));
+    set("rs-deadline", w.deadline ? day(w.deadline) : (w.deadline_text || ((w.inbox || "").endsWith("win check") ? "Not in the bot's message" : "")));
+    var o = document.getElementById("rs-order"); o.textContent = "";
+    if (w.order_id) {
+      var a = document.createElement("a"); a.href = "/orders?q=" + encodeURIComponent(w.order_number || "") + "&day=all";
+      a.textContent = "Order " + (w.order_number || "found") + (w.order_status ? " · " + w.order_status.replace(/_/g, " ") : "");
+      o.appendChild(a);
+    } else o.textContent = w.checkout_id ? "Checked out" + (w.checkout_bot ? " (" + w.checkout_bot + ")" : "") + ", order email not in yet" : "No order yet";
+    set("rs-from", w.inbox);
+    var t = document.getElementById("rs-target");
+    t.href = w.tcin ? "https://www.target.com/p/-/A-" + w.tcin : ""; t.style.display = w.tcin ? "" : "none";
+    var b = document.getElementById("rs-bought");
+    var auto = w.status === "bought" && !w.bought;
+    b.textContent = auto ? "Bought (from its order)" : w.bought ? "Mark not bought" : "Mark bought";
+    b.disabled = auto;
+    document.getElementById("rs-title-in").value = w.product || "";
+    document.getElementById("rs-type-in").value = w.type || "";
+    document.getElementById("rs-save").style.display = "none";
+    document.getElementById("rs-fix").open = !w.product_full;
+    loadOrders(w.id);
+    dlg.showModal();
+  }
+  function loadOrders(id){
+    var box = document.getElementById("rs-orders"); box.innerHTML = '<span class="muted">Loading…</span>';
+    fetch("/raffles/" + id + "/orders").then(function(r){ return r.json(); }).then(function(d){
+      box.innerHTML = "";
+      d.orders.forEach(function(o){
+        var x = document.createElement("button"); x.type = "button";
+        x.textContent = "Order " + (o.order_number || "?") + " · " + o.date + (o.status ? " · " + o.status : "") + (o.items ? " · " + o.items : "");
+        x.onclick = function(){ post("/raffles/" + id + "/order", {order_id: o.id}).then(function(){ location.reload(); }); };
+        box.appendChild(x);
       });
-    };
-  });
-  document.getElementById("rw-cancel").onclick = function(){ dlg.close(); };
-  document.getElementById("rw-save").onclick = function(){
-    var t = document.getElementById("rw-title").value.trim(), ty = document.getElementById("rw-type").value.trim(), jobs = [];
-    if (t && t !== orig.title) jobs.push(post("/raffles/" + cur + "/title", {title: t}));
-    if (ty && ty !== orig.type) jobs.push(post("/raffles/" + cur + "/type", {type: ty}));
+      if (!d.orders.length) { var p = document.createElement("span"); p.className = "muted"; p.textContent = "No Target orders to this account yet."; box.appendChild(p); }
+      var none = document.createElement("button"); none.type = "button"; none.textContent = "None of these (unlink)";
+      none.onclick = function(){ post("/raffles/" + id + "/order", {order_id: ""}).then(function(){ location.reload(); }); };
+      box.appendChild(none);
+    });
+  }
+  document.querySelectorAll("[data-win]").forEach(function(el){ el.onclick = function(){ open(info[el.dataset.win]); }; });
+  document.getElementById("rs-close").onclick = function(){ dlg.close(); };
+  document.getElementById("rs-bought").onclick = function(){
+    post("/raffles/" + cur.id + "/bought", {bought: cur.bought ? "0" : "1"}).then(function(){ location.reload(); });
+  };
+  var save = document.getElementById("rs-save");
+  ["rs-title-in", "rs-type-in"].forEach(function(id){ document.getElementById(id).oninput = function(){ save.style.display = ""; }; });
+  save.onclick = function(){
+    var t = document.getElementById("rs-title-in").value.trim(), ty = document.getElementById("rs-type-in").value.trim(), jobs = [];
+    if (t && t !== cur.product) jobs.push(post("/raffles/" + cur.id + "/title", {title: t}));
+    if (ty && ty !== cur.type) jobs.push(post("/raffles/" + cur.id + "/type", {type: ty}));
     Promise.all(jobs).then(function(){ location.reload(); });
   };
 
+  var menu = document.getElementById("rmenu");
+  menu.querySelector("button").onclick = function(e){ e.stopPropagation(); menu.classList.toggle("open"); };
+  document.addEventListener("click", function(){ menu.classList.remove("open"); });
   var copy = document.getElementById("rw-copy");
-  copy.onclick = function(){
+  copy.onclick = function(e){
+    e.stopPropagation();
     var box = document.getElementById("rw-tsv"), text = box.value;
     (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).catch(function(){ box.select(); document.execCommand("copy"); })
-      .then(function(){ copy.textContent = "Copied: paste into cell A1"; setTimeout(function(){ copy.textContent = "Copy for Google Sheets"; }, 2500); });
+      .then(function(){ copy.textContent = "Copied: paste into A1"; setTimeout(function(){ copy.textContent = "Copy for Google Sheets"; }, 2500); });
   };
   {% if state.running %}var poll = setInterval(function(){
     fetch("/raffles/state").then(function(r){ return r.json(); }).then(function(s){

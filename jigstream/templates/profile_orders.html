@@ -9,7 +9,7 @@
 </style>
 {% set on_way = ("shipped", "in_transit", "out_for_delivery") %}
 <h2>Profile orders</h2>
-<p class="muted">Each order from your inboxes is matched to a profile by its shipping address, the name on it and the email it was sent to. When several profiles fit, pick the right one on <a href="/orders">Orders</a>; it stays that way.</p>
+<p class="muted intro">Each order from your inboxes is matched to a profile by its shipping address, the name on it and the email it was sent to. When several profiles fit, pick the right one on <a href="/orders">Orders</a>; it stays that way.</p>
 <form class="pickbar" method="get">
 {% if sites|length > 1 or (sites and sites[0]) %}<label><span class="muted">Retail site</span><select name="site" onchange="pickProfiles(this)"><option value="" {{"selected" if site is none}} data-all>All sites</option>{% for s_ in sites %}<option value="{{s_}}" {{"selected" if site == s_}}>{{s_ or "No site"}}</option>{% endfor %}</select></label>{% endif %}
 <label><span class="muted">Group</span><select name="group" onchange="pickProfiles(this)"><option value="" {{"selected" if group is none}} data-all>All groups</option>{% for g in groups %}<option value="{{g}}" {{"selected" if group == g}}>{{g or "No group"}}</option>{% endfor %}</select></label>
