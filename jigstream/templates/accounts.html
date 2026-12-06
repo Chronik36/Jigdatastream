@@ -19,7 +19,7 @@ dialog textarea{font:13px/1.6 ui-monospace,Menlo,monospace;width:100%;height:150
 </style>
 <div class="phead"><h2>Store accounts <span class="muted" style="font-size:15px;font-weight:500">{{accounts|length}}{% if site or status %} of {{total}}{% endif %}</span></h2>
 <button type="button" onclick="openAdd()">+ Add accounts</button></div>
-<p class="muted" style="margin-top:-6px">The logins you check out with, per store. Passwords are encrypted on this computer and only shown when you press Show or Copy. Accounts whose email matches a profile show that profile and its orders.</p>
+<p class="muted intro" style="margin-top:-6px">The logins you check out with, per store. Passwords are encrypted on this computer and only shown when you press Show or Copy. Accounts whose email matches a profile show that profile and its orders.</p>
 
 {% if site_counts %}<div class="acards">
 <a class="acard{{' on' if not site}}" href="/accounts{{'?status=' ~ status if status}}"><span>All stores</span><b>{{total}}</b><span>{{by_status.get('active', 0)}} active</span></a>

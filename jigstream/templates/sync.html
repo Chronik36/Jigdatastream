@@ -1,4 +1,7 @@
-<div style="display:flex;align-items:center;flex-wrap:wrap;gap:0;margin-bottom:8px"><form method="post" action="/sync/gmail"><button {{"disabled" if sync.running}}>{{"Syncing..." if sync.running else "Sync now"}}</button></form>
+{# Sync row (Orders, Expenses): one small Sync button, when it last ran, and the rarely needed whole-mailbox backfill under ⋯. #}
+{% set synced = accounts if accounts is defined and accounts else [] %}
+<div class="syncrow"><form method="post" action="/sync/gmail"><button class="ghost" {{"disabled" if sync.running}}>{{"Syncing..." if sync.running else "Sync now"}}</button></form>
 {% if sync.running %}<form class="ghost" method="post" action="/sync/stop"><button {{"disabled" if sync.stop.is_set()}}>{{"Stopping..." if sync.stop.is_set() else "Stop sync"}}</button></form>{% endif %}
-<form class="ghost" method="post" action="/sync/gmail" data-confirm="Search every inbox's whole mailbox? This can take hours."><input type="hidden" name="full" value="1"><button {{"disabled" if sync.running}}>Backfill whole inboxes</button></form>
-<span class="muted" style="margin-bottom:12px">{{sync.last or ""}}</span></div>
+<span class="muted" title="{% for a in synced %}{{a.address}}: synced {{(a.last_synced_at or 'never')[:16]|replace('T', ' ')}}{% if a.backfilled_at %}, whole mailbox done{% endif %}&#10;{% endfor %}">{{sync.last or ((synced|length ~ " inbox" ~ ("es" if synced|length != 1 else "") ~ " · last synced " ~ ((synced|map(attribute="last_synced_at")|select|max or "never")[:16]|replace("T", " "))) if synced else "")}}</span>
+<details class="more"><summary title="More">⋯</summary><div>
+<form method="post" action="/sync/gmail" data-confirm="Search every inbox's whole mailbox? This can take hours."><input type="hidden" name="full" value="1"><button type="submit">Backfill whole inboxes</button></form></div></details></div>

@@ -16,7 +16,7 @@ dialog{width:min(560px,94vw)}dialog .db{padding:18px 22px}dialog form{display:bl
 </style>
 <div class="phead"><h2>Browsers <span class="muted" style="font-size:15px;font-weight:500">{{browsers|length}}{% if open_n %} · {{open_n}} open{% endif %}</span></h2>
 <button type="button" onclick="adddlg.showModal()">+ Add browsers</button></div>
-<p class="muted" style="margin-top:-6px">Each browser opens Chrome through its own proxy, with its own cookies and sign-ins. With <b>Save session</b> on, closing it keeps you signed in for next time; off, it starts clean every time. WebRTC only uses the proxy, so it can't show your home IP.</p>
+<p class="muted intro" style="margin-top:-6px">Each browser opens Chrome through its own proxy, with its own cookies and sign-ins. With <b>Save session</b> on, closing it keeps you signed in for next time; off, it starts clean every time. WebRTC only uses the proxy, so it can't show your home IP.</p>
 {% if not chrome %}<section class="panel" style="border-color:var(--orange)"><b>No Chrome found on this computer.</b> Install <a href="https://www.google.com/chrome/" target="_blank" rel="noopener">Google Chrome</a> (or Chromium, Brave or Edge), or pick the browser app below.</section>{% endif %}
 <details class="panel" style="margin-bottom:14px"><summary style="cursor:pointer"><b>Browser to use</b> <span class="muted">{{chrome or "none found"}}</span></summary>
 <form method="post" action="/browsers/app" style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0">
