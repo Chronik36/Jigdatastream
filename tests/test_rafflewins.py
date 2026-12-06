@@ -89,7 +89,8 @@ def test_page_lists_wins(tmp_path, monkeypatch):
     rafflewins.save(con, [rafflewins.parse_win(win_email())])
     c = app.test_client()
     page = c.get("/raffles")
-    assert page.status_code == 200 and b"fake.alias01@icloud.com" in page.data and b"Still to buy" in page.data
+    assert page.status_code == 200 and b"fake.alias01@icloud.com" in page.data and b"To buy" in page.data
+    assert b'data-win="' in page.data and b'id="rw-info"' in page.data
     wid = rafflewins.rows(con)[0]["id"]
     assert c.post(f"/raffles/{wid}/bought", data={"bought": "1"}).status_code in (302, 303)
     assert rafflewins.rows(con)[0]["bought"] == 1
@@ -111,14 +112,38 @@ def test_grouped_by_product_deadline_and_account(tmp_path, monkeypatch):
         "Made Up Booster Bundle", "Pokémon Trading Card Game Scarlet Violet Made Up Set Elite Trainer Box"]
     assert [w["account"] for w in by_product[1][2][0][1]] == ["fake.alias02@icloud.com", "fake.alias01@icloud.com"]
     days = rafflewins.grouped(wins, "date")
-    assert [d for d, _, _ in days] == ["Purchase deadline Fri Dec 5", "Purchase deadline Sat Dec 6"]
+    assert [d.split(",")[0] for d, _, _ in days] == ["Purchase deadline Fri Dec 5", "Purchase deadline Sat Dec 6"]
     by_account = rafflewins.grouped(wins, "account")
     assert [a for a, _, _ in by_account] == ["fake.alias01@icloud.com", "fake.alias02@icloud.com", "fake.alias03@icloud.com"]
     monkeypatch.chdir(tmp_path)
     app = create_app(str(tmp_path / "t.db"))
     page = app.test_client().get("/raffles").get_data(as_text=True)
-    assert "Made Up Booster Bundle" in page and "data-left=" in page and "No order yet" in page
+    assert "Made Up Booster Bundle" in page and page.count('class="rp"') == 2 and "Missed" in page
     assert "Purchase deadline Fri Dec 5" in app.test_client().get("/raffles?by=date").get_data(as_text=True)
+
+
+def test_compact_cards_show_product_date_status(tmp_path, monkeypatch):
+    con = db.connect(str(tmp_path / "t.db"))
+    rafflewins.save(con, [rafflewins.parse_win(win_email(date="Wed, 03 Dec 2031 15:00:00 +0000", mid="<f1@example.com>",
+                                                         href="https://example.com/x", title="Made Up...",
+                                                         alt="Made Up Elite Trainer Box")),
+                          rafflewins.parse_win(win_email(to="fake.alias02@icloud.com", mid="<f2@example.com>",
+                                                         href="https://example.com/x", title="Made Up...",
+                                                         alt="Made Up Elite Trainer Box"))])
+    ws = rafflewins.rows(con)
+    assert rafflewins.summary(ws)[0::2] == ("tobuy", "1 to buy")
+    monkeypatch.chdir(tmp_path)
+    c = create_app(str(tmp_path / "t.db")).test_client()
+    page = c.get("/raffles").get_data(as_text=True)
+    assert page.count('class="rp"') == 1 and "1 to buy" in page and 'data-left="2031-12-05T10:00:00-06:00"' in page
+    by_date = c.get("/raffles?by=date").get_data(as_text=True)
+    assert by_date.count('data-win="') == 2 and "Purchase deadline Fri Dec 5" in by_date
+
+
+def test_short_title_drops_the_tcg_start():
+    assert rafflewins.short_title("Pokémon Trading Card Game: Made Up Elite Trainer Box") == "Made Up Elite Trainer Box"
+    assert rafflewins.short_title("Made Up Booster Bundle") == "Made Up Booster Bundle"
+    assert rafflewins.short_title("") == "" and rafflewins.short_title(None) == ""
 
 
 def _order(con, to, number, date, name, status="ordered"):
