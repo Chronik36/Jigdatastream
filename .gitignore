@@ -7,3 +7,6 @@ data/
 dist/
 jigstream/developer.txt
 .card-key
+
+# Python wheels never belong in the repo
+*.whl
