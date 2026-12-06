@@ -80,6 +80,8 @@ def create_app(db_path=None):
     from . import resale
     app.register_blueprint(resale.bp)
     app.register_blueprint(backup.bp)
+    from . import move
+    app.register_blueprint(move.bp)
     from . import storage
     app.register_blueprint(storage.bp)
     app.register_blueprint(packs.bp)

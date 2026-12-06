@@ -36,7 +36,12 @@ KEEP = 7
 EVERY = 24 * 3600
 MIN_PASSWORD = 8
 # Settings that belong to this computer, not to the backup: where it listens, its link and its update state.
-KEEP_HERE = {"PORT", "PHONE_SECRET_KEY", "SYNC_TOPIC", "SYNC_LINK", "BOTTRACK_KEY_GRACE"}
+# FileVault answers, folder locations and the AI engine's address are this computer's too, so a backup moved to
+# a new computer (move.py) doesn't carry them over.
+KEEP_HERE = {"PORT", "PHONE_SECRET_KEY", "SYNC_TOPIC", "SYNC_LINK", "BOTTRACK_KEY_GRACE",
+             "FILEVAULT_ACCEPTED", "FILEVAULT_SNOOZE_UNTIL", "BOTTRACK_CARD_KEY_FILE", "BACKUP_DIR", "BOTTRACK_HOME",
+             "JIGSTREAM_DB", "PRODUCTS_FILE", "STOCK_SAVED_FILE", "BOTTRACK_TEST_LOCK", "LLM_BASE_URL"}
+ADAPTERS = Path("models") / "adapters"  # AI readers trained on the Training page (finetune.py), relative like there
 state = {"last": "", "error": ""}
 
 
@@ -71,9 +76,10 @@ def _db_path():
     return current_app.config.get("DB_PATH") or db.DB_PATH
 
 
-def make(db_path=None, env_file=".env"):
-    """The backup's contents, unlocked: a zip of the database, settings, card key and Products list."""
-    from . import products, wallet
+def make(db_path=None, env_file=".env", adapters=False):
+    """The backup's contents, unlocked: a zip of the database, settings, card key, Products and saved Stock lists,
+    and (adapters=True, for moving to a new computer) the AI readers trained here."""
+    from . import products, stock, wallet
     db_path = db_path or db.DB_PATH
     buf = io.BytesIO()
     with tempfile.TemporaryDirectory() as tmp:
@@ -94,9 +100,16 @@ def make(db_path=None, env_file=".env"):
                 logger.warning("backup without the card key: %s", e)
             if os.path.exists(products.data_path()):
                 z.write(products.data_path(), "products.json")
+            if os.path.exists(stock.saved_path()):
+                z.write(stock.saved_path(), "stock_saved.json")
+            if adapters and ADAPTERS.is_dir():
+                for f in sorted(ADAPTERS.rglob("*")):
+                    if f.is_file() and not f.is_symlink():
+                        z.write(f, "adapters/" + f.relative_to(ADAPTERS).as_posix())
             from .updater import installed_version
             z.writestr("about.json", json.dumps({"made": datetime.now().isoformat(timespec="seconds"),
-                                                 "computer": platform.node(), "version": installed_version()}))
+                                                 "computer": platform.node(), "system": platform.system(),
+                                                 "version": installed_version()}))
     return buf.getvalue()
 
 
@@ -122,8 +135,9 @@ def listing(where=None):
 
 
 def restore(blob, password, db_path=None, env_file=".env"):
-    """Put a backup back: the database (copied into the open one), the settings, the card key and Products."""
-    from . import products, wallet
+    """Put a backup back: the database (copied into the open one), the settings, the card key, Products and Stock
+    lists and any trained AI readers."""
+    from . import products, stock, wallet
     from .config import save_env
     data = unlock(blob, password)
     with zipfile.ZipFile(io.BytesIO(data)) as z, tempfile.TemporaryDirectory() as tmp:
@@ -146,6 +160,9 @@ def restore(blob, password, db_path=None, env_file=".env"):
             wallet.set_key(z.read("card-key"))
         if "products.json" in names:
             Path(products.data_path()).write_bytes(z.read("products.json"))
+        if "stock_saved.json" in names:
+            Path(stock.saved_path()).write_bytes(z.read("stock_saved.json"))
+        _put_adapters(z)
         if "env" in names:
             restored = {}
             for line in z.read("env").decode().splitlines():
@@ -157,6 +174,19 @@ def restore(blob, password, db_path=None, env_file=".env"):
         about = json.loads(z.read("about.json")) if "about.json" in names else {}
     logger.info("restored a backup made %s on %s", about.get("made"), about.get("computer"))
     return about
+
+
+def _put_adapters(z):
+    """Trained AI readers from the backup go back under models/adapters (never anywhere else)."""
+    root = ADAPTERS.resolve()
+    for name in z.namelist():
+        if not name.startswith("adapters/") or name.endswith("/"):
+            continue
+        dest = (ADAPTERS / name[len("adapters/"):]).resolve()
+        if root not in dest.parents:
+            continue  # a name like adapters/../../x: skipped
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(z.read(name))
 
 
 def start(app):
@@ -245,20 +275,24 @@ def download(name):
 
 @bp.post("/backups/restore")
 def restore_page():
-    from . import updater
     if not _local():
         return redirect("/")
-    f = request.files.get("file")
-    pw = request.form.get("password", "")
+    return put_back(request.files.get("file"), request.form.get("password", ""), url_for("backup.page"))
+
+
+def put_back(f, pw, back):
+    """Restore an uploaded backup (or a file made by Move to a new computer) and restart. `back` is where to go
+    when it can't be done."""
+    from . import updater
     if not f or not pw:
         flash("Pick a backup file and type its password.")
-        return redirect(url_for("backup.page"))
+        return redirect(back)
     blob = f.read()
     try:
         unlock(blob, pw)  # check before touching anything
     except ValueError as e:
         flash(str(e))
-        return redirect(url_for("backup.page"))
+        return redirect(back)
     current = os.environ.get("BACKUP_PASSWORD") or pw
     try:
         save(current, _db_path())  # what's here now, in case the restore was a mistake
@@ -269,9 +303,10 @@ def restore_page():
     except Exception as e:
         logger.exception("restore failed")
         flash(f"Couldn't restore: {e}")
-        return redirect(url_for("backup.page"))
+        return redirect(back)
+    made = about.get("made", "")[:16].replace("T", " ")
     if current_app.config.get("PHONE_LINK"):  # the Mac or PC app: start again with the restored settings
         updater.restart_soon()
-        return render_template("restarting.html", what=f"Restored the backup from {about.get('made', '')[:16].replace('T', ' ')}")
+        return render_template("restarting.html", what=f"Restored everything from {made}")
     flash("Restored. Restart BotTrack to load the restored settings.")
-    return redirect(url_for("backup.page"))
+    return redirect(back)
