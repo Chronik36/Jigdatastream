@@ -12,14 +12,17 @@ retailer plus botting expenses (proxies, bots, whop.com and cook groups, captcha
 
 Import webhook JSON and profile exports (.json/.csv) from the dashboard.
 
-## Gmail order tracking (local AI)
-Email content never leaves your Mac: Gmail is read over IMAP (read-only) and a local model does the extraction.
+## Email order tracking (local AI)
+Email content never leaves your Mac: inboxes are read over IMAP (read-only) and a local model does the extraction.
+Any IMAP inbox works: Gmail, Outlook/Hotmail (Sign in with Microsoft), Yahoo, iCloud, AOL, Zoho, GMX, Fastmail, Proton Bridge
+or a custom host. Each inbox's server is saved in `MAIL_SERVERS` (Setup fills it in; unknown domains keep `IMAP_HOST`).
+Sign in with Microsoft needs a public Azure app ID in `MS_CLIENT_ID` or `jigstream/ms_client_id.txt`.
 
 1. With [Ollama](https://ollama.com) installed, pull a model: `ollama pull huihui_ai/qwen3-abliterated:14b` (the default).
    On a 16 GB Mac, 14B (about 9 GB) is the largest that fits comfortably; 8B models are faster (set `LLM_MODEL` to switch);
    12B and larger will swap memory and crawl. Emails are sent to the model one at a time.
    LM Studio or llama.cpp work too; any OpenAI-compatible endpoint does.
-2. Create a Google App Password for each inbox at https://myaccount.google.com/apppasswords (requires 2FA).
+2. Create an app password for each inbox (Gmail: https://myaccount.google.com/apppasswords, requires 2FA; Yahoo, iCloud and AOL have the same).
 3. `cp .env.example .env` and list your inboxes in `GMAIL_ACCOUNTS` as `address:app password`, comma-separated.
 4. `python -m jigstream check` confirms the model answers.
 5. Sync from the Orders page, or from the terminal:

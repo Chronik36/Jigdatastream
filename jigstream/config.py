@@ -23,7 +23,7 @@ DEFAULT_QUERY = (
 # sealed with the card key (wallet.py: the Keychain on a Mac, DPAPI on Windows), so the file alone gives none of
 # them away; BotTrack opens them when it loads its settings.
 SEALED_KEYS = {"GMAIL_ACCOUNTS", "GMAIL_APP_PASSWORD", "BOTTRACK_SIGNING_KEY", "PHONE_SECRET_KEY", "PHONE_PAIR_KEY",
-               "PHONE_PAIR_TOPIC", "SYNC_TOPIC", "BACKUP_PASSWORD", "GITHUB_TOKEN", "DISCORD_BOT_TOKEN",
+               "PHONE_PAIR_TOPIC", "SYNC_TOPIC", "MAIL_SERVERS", "MAIL_OAUTH", "BACKUP_PASSWORD", "GITHUB_TOKEN", "DISCORD_BOT_TOKEN",
                "EBAY_CLIENT_SECRET", "BESTBUY_API_KEY", "USPS_CLIENT_SECRET", "UPS_CLIENT_SECRET", "FEDEX_SECRET_KEY"}
 SEALED_PREFIX = "sealed:"
 _sealed_checked = set()  # .env files already moved to sealed values in this run

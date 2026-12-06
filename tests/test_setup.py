@@ -21,7 +21,7 @@ def test_setup_adds_and_removes_inbox(tmp_path, monkeypatch):
     monkeypatch.setattr(appmod, "installed_models", lambda url: ["huihui_ai/qwen3-abliterated:14b"])
     logins = []
 
-    def fake_login(config, address, password):
+    def fake_login(config, address, password, server=None):
         logins.append((address, password))
         return None if password == "goodpassword1234" else "Gmail rejected that address and app password."
 
@@ -33,7 +33,7 @@ def test_setup_adds_and_removes_inbox(tmp_path, monkeypatch):
 
     page = c.get("/setup").get_data(as_text=True)
     assert "No inboxes yet" in page and "Using huihui_ai/qwen3-abliterated:14b" in page
-    assert "No Gmail inbox connected yet" in c.get("/orders").get_data(as_text=True)
+    assert "No inbox connected yet" in c.get("/orders").get_data(as_text=True)
 
     r = c.post("/setup/inbox", data={"address": "me@gmail.com", "password": "wrong"}, follow_redirects=True)
     assert "rejected" in r.get_data(as_text=True) and not (tmp_path / ".env").exists()

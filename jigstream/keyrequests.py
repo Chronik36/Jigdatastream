@@ -15,8 +15,6 @@ import json
 import logging
 import platform
 import re
-import smtplib
-import ssl
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -25,7 +23,7 @@ from email.utils import parseaddr
 
 from flask import Blueprint, current_app, flash, jsonify, redirect, request, url_for
 
-from . import accountkeys, mail
+from . import accountkeys, mail, mailserver
 
 logger = logging.getLogger("jigstream.keyrequests")
 bp = Blueprint("keyrequests", __name__)
@@ -52,9 +50,11 @@ def developer():
     return (os.environ.get("BOTTRACK_LOGS_TO") or logs.DEVELOPER_EMAIL or logs._built_in_address()).strip()
 
 
-def _smtp():
-    from .logs import SMTP_HOST
-    return smtplib.SMTP_SSL(SMTP_HOST, 465, context=ssl.create_default_context(), timeout=30)
+def _smtp(sender):
+    """The outgoing server of the inbox sending (Gmail, Outlook, Yahoo ...)."""
+    from . import mailserver
+    from .config import Config
+    return mailserver.open_smtp(Config.from_env(), sender)
 
 
 def _text(msg):
@@ -67,11 +67,11 @@ def _text(msg):
 def search(config, address, password, subject, since_days=30):
     """[(From address, Subject, plain text)] of mail with this subject in the inbox and spam."""
     since = (datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%d-%b-%Y")
-    imap = imaplib.IMAP4_SSL(config.imap_host, timeout=30)
+    imap = mail.connect(config, address, password, timeout=30)
     out = []
     try:
-        mail.login(imap, address, password)
-        for folder in FOLDERS:
+        boxes = [f for f, _ in mail.folders(imap, config)] if not mail.is_gmail(imap) else list(FOLDERS)
+        for folder in boxes:
             try:
                 if imap.select(folder, readonly=True)[0] != "OK":
                     continue
@@ -105,8 +105,8 @@ def ask(sender, password, name="", note="", version="", to=None, smtp=None):
     msg["From"], msg["To"], msg["Reply-To"] = sender, to, sender
     msg.set_content(f"{name or sender} asked for a BotTrack key.\n" + (f"\n{note.strip()}\n" if note.strip() else "")
                     + "\nOpen BotTrack, Setup, Account keys to allow it.\n\n" + MARK + json.dumps(info))
-    with (smtp or _smtp()) as s:
-        s.login(sender, password)
+    with (smtp or _smtp(sender)) as s:
+        mailserver.smtp_login(s, sender, password)
         s.send_message(msg)
     return to
 
@@ -187,8 +187,8 @@ def send_key(sender, password, to, key, smtp=None):
     msg["Subject"], msg["From"], msg["To"] = KEY_SUBJECT, sender, to
     msg.set_content("You're in. BotTrack picks up this key by itself within a minute when it's open on the key screen.\n"
                     "If it doesn't, copy the whole key below and paste it there.\n\n" + key + "\n")
-    with (smtp or _smtp()) as s:
-        s.login(sender, password)
+    with (smtp or _smtp(sender)) as s:
+        mailserver.smtp_login(s, sender, password)
         s.send_message(msg)
 
 

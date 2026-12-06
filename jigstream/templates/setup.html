@@ -16,25 +16,54 @@ It checks for a new version by itself every few hours.</p>
 </details>{% endif %}
 </div>
 
-<h3>Gmail inboxes</h3>
-{% if accounts %}<table><tr><th>Inbox</th><th>Last sync</th><th></th></tr>
-{% for a in accounts %}{% set s = synced.get(a) %}<tr><td>{{a}}</td>
+<h3 id="inboxes">Email inboxes</h3>
+{% if accounts %}<table><tr><th>Inbox</th><th>Mail server</th><th>Last sync</th><th></th></tr>
+{% for a in accounts %}{% set s = synced.get(a) %}{% set srv = servers.get(a) %}<tr><td>{{a}}</td>
+<td class="muted">{{srv.label if srv else ""}}{% if srv and srv.provider == "custom" %}:{{srv.port}}{% endif %}{% if a in signed_in %} (Microsoft sign-in){% endif %}</td>
 <td class="muted">{{(s.last_synced_at[:16]|replace("T", " ")) if s and s.last_synced_at else "not yet"}}{% if s and s.backfilled_at %}, whole mailbox done{% endif %}</td>
 <td><form method="post" action="/setup/inbox/remove" data-confirm="Stop syncing {{a}}?"><input type="hidden" name="address" value="{{a}}"><button class="danger">Remove</button></form></td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No inboxes yet.</p>{% endif %}
 
-<p>To add an inbox, Gmail needs an <b>app password</b>, a 16-letter code that lets this app read mail (read-only)
-without your real password:</p>
-<ol>
-<li>Turn on <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">2-Step Verification</a> for the account, if it isn't already.</li>
-<li>Open <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App passwords</a>, type a name like "Order tracker", and press Create.</li>
-<li>Paste the 16-letter code below. Repeat for each inbox.</li>
-</ol>
-<form method="post" action="/setup/inbox" style="display:block">
-<input type="email" name="address" placeholder="you@gmail.com" required size="28">
-<input type="password" name="password" placeholder="app password" required size="22" autocomplete="off">
-<button>Check and add</button></form>
-<p class="muted">The password is checked with Gmail, then saved only on this Mac. Your mail never leaves this computer.</p>
+<p>Any email that can be read by a mail app works: Gmail, Outlook and Hotmail, Yahoo, iCloud, AOL, Zoho, GMX, Fastmail,
+Proton (through Proton Mail Bridge), your own domain, or any other IMAP server. BotTrack only reads; it never changes or deletes mail.
+Most providers want an <b>app password</b>, a code made just for mail apps, instead of your real password:</p>
+<ul class="small" id="provider-help">
+{% for key, (what, link) in provider_help.items() %}<li data-provider="{{key}}"><b>{{providers[key]}}</b>: {{what}}. <a href="{{link}}" target="_blank" rel="noopener">Open</a></li>{% endfor %}
+<li data-provider="custom"><b>Anything else</b>: pick Auto (BotTrack looks the server up from the address) or Other and type the IMAP server your provider lists.</li>
+</ul>
+<form method="post" action="/setup/inbox" style="display:block" id="add-inbox">
+<input type="email" name="address" placeholder="you@example.com" required size="28">
+<select name="provider" id="inbox-provider" aria-label="Email provider">
+<option value="auto">Auto (find it from the address)</option>
+{% for key, name in providers.items() %}<option value="{{key}}">{{name}}</option>{% endfor %}
+</select>
+<input type="password" name="password" placeholder="app password" size="22" autocomplete="off">
+<span id="custom-server" hidden>
+<input name="host" placeholder="imap.example.com" size="22" autocomplete="off">
+<select name="security" aria-label="Encryption"><option value="ssl">SSL (993)</option><option value="starttls">STARTTLS (143)</option><option value="none">None (bridge on this computer)</option></select>
+<input name="port" placeholder="port" size="5" inputmode="numeric">
+<input name="smtp_host" placeholder="smtp.example.com (for Send logs)" size="26" autocomplete="off">
+</span>
+<button>Check and add</button>
+{% if ms_ok %}<button formaction="/setup/inbox/microsoft" formnovalidate class="ghost" id="ms-signin">Sign in with Microsoft</button>{% endif %}
+</form>
+<p class="muted">The password is checked with your mail server, then saved only on this computer, locked with your card key. Your mail never leaves this computer.
+For Outlook, Hotmail and Live addresses Microsoft is turning off app passwords{% if ms_ok %}, so use Sign in with Microsoft{% else %}; if yours is refused, add a Gmail or other inbox that forwards to it{% endif %}.
+With Auto and an address on your own domain, only the domain (never the address) is looked up to find its server.</p>
+<script>
+(function () {
+  var pick = document.getElementById('inbox-provider'), custom = document.getElementById('custom-server');
+  if (!pick) return;
+  function show() {
+    custom.hidden = pick.value !== 'custom';
+    document.querySelectorAll('#provider-help li').forEach(function (li) {
+      li.style.fontWeight = li.dataset.provider === pick.value ? '600' : '';
+    });
+  }
+  pick.addEventListener('change', show);
+  show();
+})();
+</script>
 
 <h3 id="tracking">Live package tracking</h3>
 <p>Every 3 hours BotTrack checks each open USPS, UPS and FedEx package and moves it to In transit, Out for delivery or Delivered. No keys needed: it opens the carrier's normal tracking page in a hidden window on this Mac and reads the status, slowly and one page at a time. If a carrier shows a robot check, that package keeps the status from your emails.

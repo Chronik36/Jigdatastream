@@ -18,6 +18,7 @@ from . import (analysis, bankpages, cardcheck, cardlocks, browsertrack, carriers
 from .config import Config, format_accounts, save_env
 from .extract import STATUSES, carrier_for
 from .llm import from_config as llm_for, installed_models
+from . import mailserver, msauth
 from .mail import check_login, readable
 from .orderstore import Store
 from .sync import find_sales, quick_check as quick_check_inboxes, run_sync, summary
@@ -1159,6 +1160,9 @@ def create_app(db_path=None):
             except discord.DiscordError as e:
                 discord_error = str(e)
         return render_template("setup.html", accounts=[a for a, _ in config.accounts], config=config,
+                               servers={a: mailserver.server_for(config, a) for a, _ in config.accounts},
+                               signed_in={a for a, p in config.accounts if p == mailserver.OAUTH_MICROSOFT},
+                               providers=mailserver.NAMES, provider_help=mailserver.HELP, ms_ok=msauth.available(),
                                models=models, synced={a["address"]: a for a in Store(con()).accounts()},
                                bot=bot, bot_id=bot_id, channels=channels, discord_error=discord_error,
                                chosen=set(config.discord_channel_ids), channel_states=discord.channel_states(con()),
@@ -1215,26 +1219,72 @@ def create_app(db_path=None):
         address = request.form.get("address", "").strip()
         password = request.form.get("password", "").replace(" ", "").strip()
         if "@" not in address or not password:
-            flash("Enter the Gmail address and its app password.")
+            flash("Enter the email address and its app password.")
             return redirect(url_for("setup"))
-        error = check_login(config, address, password)
+        server, problem = mailserver.from_form(request.form, address)
+        if problem:
+            flash(f"{address}: {problem}")
+            return redirect(url_for("setup"))
+        error = check_login(config, address, password, server)
         if error:
             flash(f"{address}: {error}")
             return redirect(url_for("setup"))
-        accounts = [a for a in config.accounts if a[0].lower() != address.lower()] + [(address, password)]
-        save_env({"GMAIL_ACCOUNTS": format_accounts(accounts)})
-        logger.info("inbox added: %s", address)
-        os.environ.pop("GMAIL_ADDRESS", None)
-        os.environ.pop("GMAIL_APP_PASSWORD", None)
-        flash(f"Added {address}. The first sync reads the last year of mail and runs in the background.")
+        _keep_inbox(config, address, password, server)
+        flash(f"Added {address} ({server.label}). The first sync reads the last year of mail and runs in the background.")
         start_sync()
         return redirect(url_for("orders"))
+
+    def _keep_inbox(config, address, password, server):
+        accounts = [a for a in config.accounts if a[0].lower() != address.lower()] + [(address, password)]
+        mailserver.save(address, server)
+        save_env({"GMAIL_ACCOUNTS": format_accounts(accounts)})
+        logger.info("inbox added: %s on %s", address, server.host)
+        os.environ.pop("GMAIL_ADDRESS", None)
+        os.environ.pop("GMAIL_APP_PASSWORD", None)
+
+    @app.post("/setup/inbox/microsoft")
+    def microsoft_start():
+        """Sign in with Microsoft (Outlook.com, Hotmail, Microsoft 365): show a code to type at microsoft.com/link."""
+        address = request.form.get("address", "").strip()
+        if "@" not in address:
+            flash("Enter the Outlook or Hotmail address first.")
+            return redirect(url_for("setup"))
+        try:
+            started = msauth.start(address)
+        except RuntimeError as e:
+            flash(str(e))
+            return redirect(url_for("setup"))
+        return render_template("inbox_microsoft.html", address=address, s=started)
+
+    @app.post("/setup/inbox/microsoft/poll")
+    def microsoft_poll():
+        device = request.form.get("device", "")
+        address = msauth.address_for(device)
+        try:
+            state = msauth.poll(device)
+        except RuntimeError as e:
+            return jsonify(state="failed", error=str(e))
+        if state != "done":
+            return jsonify(state=state)
+        config = Config.from_env()
+        server = mailserver.server_for(config, address)
+        server = server if server.provider == "outlook" else mailserver.PRESETS["outlook"]
+        error = check_login(config, address, mailserver.OAUTH_MICROSOFT, server)
+        if error:
+            msauth.forget(address)
+            return jsonify(state="failed", error=f"Signed in, but the mailbox didn't open: {error}")
+        _keep_inbox(config, address, mailserver.OAUTH_MICROSOFT, server)
+        flash(f"Added {address} with Microsoft sign-in. The first sync reads the last year of mail.")
+        start_sync()
+        return jsonify(state="done", next=url_for("orders"))
 
     @app.post("/setup/inbox/remove")
     def remove_inbox():
         address = request.form.get("address", "")
         accounts = [a for a in Config.from_env().accounts if a[0] != address]
         save_env({"GMAIL_ACCOUNTS": format_accounts(accounts)})
+        mailserver.forget(address)
+        msauth.forget(address)
         logger.info("inbox removed: %s", address)
         flash(f"Removed {address}. Orders already found from it stay on the dashboard.")
         return redirect(url_for("setup"))

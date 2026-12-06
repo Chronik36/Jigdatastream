@@ -8,8 +8,6 @@ import logging
 import os
 import platform
 import re
-import smtplib
-import ssl
 import time
 import zipfile
 from datetime import datetime, timedelta
@@ -227,7 +225,7 @@ def note_problem(note):
 
 
 def send_logs(sender, password, note, about_info=None, log_dir=None, to=None, smtp=None):
-    """Email the logs zip from the user's own Gmail (the app password they already use for syncing)."""
+    """Email the logs zip from the user's own inbox (the password or sign-in they already use for syncing)."""
     problem = note_problem(note)
     if problem:
         raise ValueError(problem)
@@ -243,9 +241,12 @@ def send_logs(sender, password, note, about_info=None, log_dir=None, to=None, sm
     msg.add_attachment(zip_logs(log_dir, info, note, SEND_MAX_ZIP), maintype="application", subtype="zip",
                        filename="bottrack-logs.zip")
     if smtp is None:
-        smtp = smtplib.SMTP_SSL(SMTP_HOST, 465, context=ssl.create_default_context(), timeout=30)
+        from . import mailserver
+        from .config import Config
+        smtp = mailserver.open_smtp(Config.from_env(), sender)
     with smtp as s:
-        s.login(sender, password)
+        from .mailserver import smtp_login
+        smtp_login(s, sender, password)
         s.send_message(msg)
     return to
 

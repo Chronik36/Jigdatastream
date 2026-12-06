@@ -10,7 +10,7 @@
 {% if show %}<p class="oshow"><b>{{ {"spent": "Orders counted in Spend", "not_spent": "Cancelled, refunded and returned orders", "moving": "On the way", "delivered": "Delivered", "wrong_address": "Shipped to a different address than the profile's"}[show] }}</b> · {{rows|length}} · tap an order to change anything about it, it stays on this list · <a href="/orders{{'?day=' ~ day|urlencode if day else '?day=all'}}">Show all</a></p>{% endif %}
 <style>.ostats .ns2{display:block;font-size:12px;text-transform:none;letter-spacing:0;margin-top:2px}.ostats .ns{font-size:12px;text-transform:none;letter-spacing:0;text-decoration:underline dotted}.oshow{margin:-8px 0 14px}</style>
 <script>document.querySelectorAll('.ostats .ns').forEach(n => n.addEventListener('click', e => { e.preventDefault(); location.href = n.dataset.href; }));</script>
-{% if not configured %}<div class="flash">No Gmail inbox connected yet. <a href="/setup">Add one on the Setup page</a> to start finding orders.</div>{% endif %}
+{% if not configured %}<div class="flash">No inbox connected yet. <a href="/setup">Add one on the Setup page</a> to start finding orders.</div>{% endif %}
 {% include "sync.html" %}
 {% if days %}<div class="thead" style="margin:18px 0 8px"><h3 style="margin:0">By drop date</h3><div class="tact"><a class="btn ghost" href="/orders?day=all">Every order ›</a></div></div>
 {{ day_cards(days, "/orders?day=", day_groups) }}
@@ -40,7 +40,7 @@
 {% set w = wrong.get(o.id) %}{% if w %}<div class="wrongaddr"><b>Not the profile's address</b><span class="small">{{w.profiles|join(", ")}} ({{w.why}}) ships to <span data-private>{{w.expected}}</span>. The store may have used the account's saved address.</span>
 <form method="post" action="/orders/{{o.id}}/address-ok"><input type="hidden" name="back" value="{{request.full_path}}#order-{{o.id}}"><button class="ghost" title="This address is right; stop flagging it">It's fine</button></form></div>
 {% elif o.address_ok %}<form class="small muted" method="post" action="/orders/{{o.id}}/address-ok">Address marked fine · <input type="hidden" name="ok" value="0"><input type="hidden" name="back" value="{{request.full_path}}#order-{{o.id}}"><button class="linkish" title="Check this order's address against its profile again">Check again</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="7" class="muted">No orders yet. Press Sync Gmail.</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% else %}<tr><td colspan="7" class="muted">No orders yet. Press Sync.</td></tr>{% endfor %}</tbody></table>{% endif %}
 <style>.oitems{display:flex;gap:10px;align-items:flex-start}.othumb{width:44px;height:44px;flex:none;border-radius:8px;background:#fff;object-fit:contain}
 .mchip{display:inline-block;margin:3px 0 0 6px;padding:1px 8px;border-radius:999px;border:1px solid var(--line-2);font-size:11.5px;color:var(--muted);white-space:nowrap}
 .mchip .pos{color:var(--green)}.mchip .neg{color:var(--red)}

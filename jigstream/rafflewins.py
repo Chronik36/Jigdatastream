@@ -28,7 +28,7 @@ from html.parser import HTMLParser
 from urllib.parse import unquote, urljoin
 
 from . import db
-from .mail import ADDRESS, _parts, _quote, html_to_text, login, original_recipients, spam_folder
+from .mail import ADDRESS, _close, _parts, _quote, connect, folders, generic_search, html_to_text, is_gmail, original_recipients
 
 logger = logging.getLogger("jigstream.rafflewins")
 
@@ -927,20 +927,22 @@ def fill_titles(con, pause=1.0):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Scanning Gmail
+# Scanning inboxes
 
 def scan_inbox(config, address, password, days=None):
-    """Every Target drawing win in one inbox (All Mail, then Spam), read-only."""
+    """Every Target drawing win in one inbox (every folder read, Spam last), read-only."""
     query = QUERY + (f" newer_than:{int(days)}d" if days else "")
     found, seen = [], set()
-    imap = imaplib.IMAP4_SSL(config.imap_host, timeout=30)
+    imap = connect(config, address, password, timeout=30)
     try:
-        login(imap, address, password)
-        for folder in (config.mailbox, spam_folder(imap)):
+        for folder, _ in folders(imap, config):
             if imap.select(folder, readonly=True)[0] != "OK":
                 continue
-            status_, data = imap.uid("SEARCH", "X-GM-RAW", _quote(query))
-            uids = (data[0] or b"").split() if status_ == "OK" and data else []
+            if is_gmail(imap):
+                status_, data = imap.uid("SEARCH", "X-GM-RAW", _quote(query))
+                uids = (data[0] or b"").split() if status_ == "OK" and data else []
+            else:  # no Gmail labels elsewhere: the subject alone
+                uids = generic_search(imap, 'subject:"selected in the drawing"', days) or []
             for i in range(0, len(uids), 25):
                 status_, data = imap.uid("FETCH", b",".join(uids[i:i + 25]), "(BODY.PEEK[])")
                 for part in data or []:
@@ -955,10 +957,7 @@ def scan_inbox(config, address, password, days=None):
                         seen.add(win["message_id"])
                         found.append(win)
     finally:
-        try:
-            imap.logout()
-        except Exception:
-            pass
+        _close(imap)
     return found
 
 
@@ -973,7 +972,7 @@ def scan(config, days=None, on_inbox=None):
                 if w["message_id"] not in seen:
                     seen.add(w["message_id"])
                     wins.append(w)
-        except (imaplib.IMAP4.error, OSError) as e:
+        except (imaplib.IMAP4.error, OSError, RuntimeError) as e:
             logger.warning("raffle scan of %s failed: %s", address, e)
             problems.append(f"{address}: {e}")
     logger.info("raffle scan: %d win(s) in %d inbox(es)", len(wins), len(config.accounts))  # counts only
