@@ -173,8 +173,6 @@ def rows(con, matched=None, links=None):
     links = links if links is not None else cardcheck.report(con, list(matched.values()))["links"]
     homes = profile_addresses(con)
     resolve = profiles.resolver(con)
-    from . import others
-    index = others._index(con)  # checkouts for someone else get a "For" tag; success rates still count them
     out = []
     # Checkout attempts only: messages BotTrack can't place yet wait on Things to train, and "not a checkout" is out.
     for r in con.execute("SELECT * FROM checkouts WHERE status IN ('success', 'decline', 'failure') ORDER BY ts"):
@@ -188,8 +186,7 @@ def rows(con, matched=None, links=None):
         c["product"], c["size"] = shown_product(c["product"]), shown_size(c["size"])  # the stored row is untouched
         c["order_shown"], c["order_link"] = shown_order(c["order_number"])
         c["where"] = homes.get(c["profile"]) or order_address(c["order"])
-        c["for_other"] = (c["order"] or {}).get("for_other") or (
-            others.who_by_rule(index, email=r["email"], profile=c["profile"]) if index else None)
+        c["for_other"] = c.get("for_other")  # not yours (stuck.cross_reference): tagged, left out of tally()
         out.append(c)
     label_addresses(out)
     return out
@@ -300,6 +297,7 @@ def webhook(raw):
 
 
 def tally(items):
+    items = [c for c in items if not c.get("for_other")]  # someone else's checkouts aren't in your numbers
     n = Counter(c["outcome"] for c in items)
     t = {"tries": len(items) - n["not_order"], "not_order": n["not_order"],
          "success": n["confirmed"] + n["no_email"] + n["cancelled"], "confirmed": n["confirmed"],

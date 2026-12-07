@@ -52,7 +52,7 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
 <a class="{{'on' if show == 'bought'}}" href="/raffles?show=bought&by={{by}}">Bought<b>{{counts.bought}}</b></a>
 <a class="{{'on' if show == 'missed'}}" href="/raffles?show=missed&by={{by}}">Missed<b>{{counts.missed}}</b></a>
 <a class="{{'on' if show == 'all'}}" href="/raffles?by={{by}}">All<b>{{total}}</b></a>
-{% if counts.others %}<a class="{{'on' if show == 'others'}}" href="/raffles?show=others&by={{by}}" title="Wins on accounts that are someone else's: their orders stay out of your numbers">For others<b>{{counts.others}}</b></a>{% endif %}
+{% if counts.others %}<a class="{{'on' if show == 'others'}}" href="/raffles?show=others&by={{by}}" title="Wins you marked someone else's: their orders stay out of your numbers">Not mine<b>{{counts.others}}</b></a>{% endif %}
 </div>
 {% if not inboxes %}<p class="bad rnote">Add an inbox in <a href="/setup">Setup</a> first.</p>{% endif %}
 {% if state.running %}<p id="rw-run" class="muted rnote">Reading {{state.inbox or "your inboxes"}}…</p>{% elif state.done %}<p class="muted rnote">{{state.done}}</p>{% endif %}
@@ -73,12 +73,12 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
     {% if soon %}<span class="d timer" data-public data-left="{{soon}}"></span>{% else %}<span class="d" data-public>{{ws|length}} win{{'s' if ws|length != 1}}</span>{% endif %}
     <span class="s {{st}}">{{words}}</span></summary>
   <div class="in">{% for w in ws %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">
-    <span class="t">{{w.account or "(no address)"}}{% if w.for_other %} <span class="fortag">For {{w.for_other}}</span>{% endif %}</span>{{ when(w) }}{{ status(w) }}</button>{% endfor %}</div>
+    <span class="t">{{w.account or "(no address)"}}{% if w.for_other %} <span class="fortag">{{w.for_other|whose}}</span>{% endif %}</span>{{ when(w) }}{{ status(w) }}</button>{% endfor %}</div>
 </details>{% endfor %}</div>
 {% else %}
 {% for head, note, subs in groups %}<div class="rsec">{{head}}</div><div class="rl">
 {% for sub, ws in subs %}{% for w in ws %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">
-  <span class="t" data-public title="{{w.product}}">{{ short(w.product) or "Unknown product" }}{% if w.for_other %} <span class="fortag">For {{w.for_other}}</span>{% endif %}</span>{{ when(w) }}{{ status(w) }}</button>{% endfor %}{% endfor %}
+  <span class="t" data-public title="{{w.product}}">{{ short(w.product) or "Unknown product" }}{% if w.for_other %} <span class="fortag">{{w.for_other|whose}}</span>{% endif %}</span>{{ when(w) }}{{ status(w) }}</button>{% endfor %}{% endfor %}
 </div>{% endfor %}
 {% endif %}
 
@@ -95,11 +95,7 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
       <dt>Found in</dt><dd id="rs-from"></dd>
       <dt>For</dt><dd id="rs-for"></dd>
     </dl>
-    <details id="rs-forother"><summary>Someone else's account?</summary>
-      <p class="muted small">Every win and order on this account is left out of your spend, counts and market value, with a "For" tag. <a href="/others">Your someone-else list ›</a></p>
-      <label>Whose account<input type="text" id="rs-who" maxlength="60" placeholder="Their name"></label>
-      <button type="button" id="rs-who-save">Save</button> <button type="button" class="ghost" id="rs-who-mine">It's mine</button>
-    </details>
+
     <details id="rs-fix"><summary>Fix title, type or order</summary>
       <label>Product title<input type="text" id="rs-title-in"></label>
       <label>Product type<input type="text" id="rs-type-in"></label>
@@ -109,6 +105,7 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
   <div class="ft">
     <a class="button ghost" id="rs-target" target="_blank" rel="noopener">Open on Target</a>
     <button type="button" class="ghost" id="rs-bought"></button>
+    <button type="button" class="ghost" id="rs-mine" title="Won on your account for someone else: its order leaves your numbers"></button>
     <button type="button" class="ghost" id="rs-close">Close</button>
     <button type="button" id="rs-save" style="display:none">Save</button>
   </div>
@@ -155,10 +152,8 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
       o.appendChild(a);
     } else o.textContent = w.checkout_id ? "Checked out" + (w.checkout_bot ? " (" + w.checkout_bot + ")" : "") + ", order email not in yet" : "No order yet";
     set("rs-from", w.inbox);
-    set("rs-for", w.for_other ? w.for_other : "You");
-    document.getElementById("rs-who").value = w.for_other || "";
-    document.getElementById("rs-who-mine").style.display = w.for_other ? "" : "none";
-    document.getElementById("rs-forother").style.display = w.account ? "" : "none";
+    set("rs-for", w.for_other ? "Someone else (not in your numbers)" : "You");
+    document.getElementById("rs-mine").textContent = w.for_other ? "It's mine" : "Not my win";
     var t = document.getElementById("rs-target");
     t.href = w.tcin ? "https://www.target.com/p/-/A-" + w.tcin : ""; t.style.display = w.tcin ? "" : "none";
     var b = document.getElementById("rs-bought");
@@ -190,11 +185,8 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
   }
   document.querySelectorAll("[data-win]").forEach(function(el){ el.onclick = function(){ open(info[el.dataset.win]); }; });
   document.getElementById("rs-close").onclick = function(){ dlg.close(); };
-  document.getElementById("rs-who-save").onclick = function(){
-    post("/others/rule", {kind: "email", value: cur.account, who: document.getElementById("rs-who").value}).then(function(){ location.reload(); });
-  };
-  document.getElementById("rs-who-mine").onclick = function(){
-    post("/others/rule/delete", {kind: "email", value: cur.account}).then(function(){ location.reload(); });
+  document.getElementById("rs-mine").onclick = function(){
+    post("/raffles/" + cur.id + "/mine", {mine: cur.for_other ? "1" : "0"}).then(function(){ location.reload(); });
   };
   document.getElementById("rs-bought").onclick = function(){
     post("/raffles/" + cur.id + "/bought", {bought: cur.bought ? "0" : "1"}).then(function(){ location.reload(); });

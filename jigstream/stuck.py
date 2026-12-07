@@ -155,7 +155,10 @@ def cross_reference(con):
     _match_refunds(con, checkouts)
     _match_bot_updates(con, checkouts)
     verdicts = {r[0]: (r[1], r[2]) for r in con.execute("SELECT checkout_id, verdict, set_at FROM checkout_verdicts")}
+    from . import others
+    not_mine = others.marks(con, "checkout")  # checked out for someone else: tagged, out of your numbers
     for c in checkouts:
+        c["for_other"] = not_mine.get(c["id"]) or (c["order"] or {}).get("for_other")
         c["state"] = "cancelled" if c["refund"] else state_of(c["order"])
         # The bot's own follow-up: a cancel always counts; "good" confirms it unless an email or refund cancelled it.
         if c["bot_update"]:
@@ -273,6 +276,7 @@ def _match_refunds(con, checkouts):
 
 
 def counts(rows):
+    rows = [r for r in rows if not r.get("for_other")]  # someone else's checkouts aren't in your numbers
     n = {"all": 0, "emailed": 0, "cancelled": 0, "no_email": 0, "not_order": 0}
     for r in rows:
         n[r["state"]] += 1
