@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block body %}
+<h2>For someone else</h2>
+<p class="muted intro">Orders you check out for friends or customers (raffle wins on their accounts too). They stay on Orders with a "For" tag, but your spend, order counts, drop-day totals, Dashboard, Profit goal and market value leave them out. Mark one order from its sheet, or add an account email or bot profile here and every order to it follows. A pick on one order's sheet always wins.</p>
+
+{% if people %}<div class="stats">{% for who, n, spend in people %}<a class="card" href="/orders?show=others&who={{who|urlencode}}" title="Their orders: tap one to change anything about it">{{who}} <b>{{n}}</b><small>{{spend|money}} not in your numbers</small></a>{% endfor %}</div>{% endif %}
+
+<section class="panel"><h3>Accounts and profiles that are someone else's</h3>
+{% if rules %}<ul class="olist">{% for r in rules %}<li><div><b>{{r.who}}</b> <span class="muted small">· {{kinds[r.kind]}}</span><div {{'data-private' if r.kind == 'email'}}>{{r.value}}</div></div>
+<form method="post" action="/others/rule/delete" data-confirm="Count orders to {{r.value}} as yours again?"><input type="hidden" name="kind" value="{{r.kind}}"><input type="hidden" name="value" value="{{r.value}}"><input type="hidden" name="back" value="/others"><button class="ghost">Remove</button></form></li>{% endfor %}</ul>
+{% else %}<p class="muted small">None yet.</p>{% endif %}
+{% if by_hand %}<p class="muted small"><a href="/orders?show=others">{{by_hand}} order{{'s' if by_hand != 1}} marked one at a time ›</a></p>{% endif %}
+
+<details class="more"><summary>Add one</summary><div>
+<form method="post" action="/others/rule" class="oform"><input type="hidden" name="back" value="/others">
+<label>Who for<input name="who" list="o-people" maxlength="60" placeholder="Their name"></label>
+<datalist id="o-people">{% for who, n, s in people %}<option value="{{who}}">{% endfor %}</datalist>
+<label>What<select name="kind">{% for k, v in kinds.items() %}<option value="{{k}}">{{v}}</option>{% endfor %}</select></label>
+<label>Email or profile name<input name="value" required list="o-profiles" placeholder="their.account@example.com"></label>
+<datalist id="o-profiles">{% for p in profiles %}<option value="{{p}}">{% endfor %}</datalist>
+<button>Add</button></form></div></details>
+</section>
+<style>.olist{list-style:none;padding:0;margin:0;display:grid;gap:8px}.olist li{display:flex;justify-content:space-between;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:8px 12px;overflow-wrap:anywhere}
+.oform{display:grid;gap:8px;max-width:420px}.oform label{display:grid;gap:4px}</style>
+{% endblock %}

@@ -701,12 +701,15 @@ def save(c, m):
 
 
 def held(c):
-    """Items you still have (or have coming): on orders not cancelled, refunded, moved out or sold.
+    """Items you still have (or have coming): on orders not cancelled, refunded, moved out, sold or someone else's.
     [{key, raw, store, order_id, qty, cost (each, or None), image, day, status}]"""
+    from . import others
+    others.ensure(c)
     out = []
     for o in c.execute(
             "SELECT id, retailer, items, total, shipping_status, COALESCE(order_date, substr(last_email_date, 1, 10)) AS day"
             " FROM tracked_orders WHERE COALESCE(shipping_status, '') NOT IN (" + ",".join("?" * len(DONE)) + ")"
+            " AND COALESCE(for_other, '') = ''"  # checked out for someone else (others.py): not yours to hold
             " AND id NOT IN (SELECT order_id FROM sales WHERE order_id IS NOT NULL)", DONE):
         try:
             items = [i for i in json.loads(o["items"] or "[]") if isinstance(i, dict) and (i.get("name") or "").strip()]

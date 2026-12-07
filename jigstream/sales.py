@@ -540,8 +540,11 @@ def month_numbers(con, month, today=None):
               and s["date"] and s["date"] >= (today - timedelta(days=90)).isoformat()]
     avg = sum(s["profit"] for s in recent) / len(recent) if recent else None
     need = max(0.0, expenses + due + target - flips)
+    from . import others
+    others.ensure(con)
     bought = con.execute("SELECT SUM(total) FROM tracked_orders WHERE COALESCE(shipping_status, '') NOT IN"
-                         " ('cancelled', 'not_an_order') AND substr(COALESCE(order_date, last_email_date), 1, 7) = ?",
+                         " ('cancelled', 'not_an_order') AND COALESCE(for_other, '') = ''"
+                         " AND substr(COALESCE(order_date, last_email_date), 1, 7) = ?",
                          (month,)).fetchone()[0] or 0
     return {"month": month, "name": budget.month_name(month), "current": view["current"], "sales": len(sold),
             "income": income, "costs": costs, "flips": flips, "expenses": expenses, "due": due,

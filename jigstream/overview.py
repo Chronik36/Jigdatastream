@@ -1,11 +1,12 @@
 """The Dashboard's numbers for one year: what was really spent, orders that stuck, and how checkouts went."""
 from datetime import date
 
-from . import bank, sales, stuck
+from . import bank, others, sales, stuck
 from .ledger import CATEGORY_COLORS
 from .orderstore import NOT_SPENT
 
 ORDER_DAY = "substr(COALESCE(order_date, last_email_date), 1, 4)"
+MINE = "COALESCE(for_other, '') = ''"  # orders checked out for someone else (others.py) aren't yours
 
 
 def years(con):
@@ -23,11 +24,14 @@ def _rate(good, total):
 
 def summary(con, year):
     year = str(year)
+    others.ensure(con)
     marks = ",".join("?" * len(NOT_SPENT))
     kept = con.execute(f"SELECT COUNT(*), COALESCE(SUM(total), 0) FROM tracked_orders WHERE {ORDER_DAY} = ?"
-                       f" AND COALESCE(shipping_status, '') NOT IN ({marks})", (year, *NOT_SPENT)).fetchone()
+                       f" AND COALESCE(shipping_status, '') NOT IN ({marks}) AND {MINE}", (year, *NOT_SPENT)).fetchone()
     dropped = con.execute(f"SELECT COUNT(*) FROM tracked_orders WHERE {ORDER_DAY} = ?"
-                          " AND shipping_status IN ('cancelled', 'returned', 'refunded')", (year,)).fetchone()[0]
+                          f" AND shipping_status IN ('cancelled', 'returned', 'refunded') AND {MINE}", (year,)).fetchone()[0]
+    theirs = con.execute(f"SELECT COUNT(*), COALESCE(SUM(total), 0) FROM tracked_orders WHERE {ORDER_DAY} = ?"
+                         f" AND COALESCE(shipping_status, '') NOT IN ({marks}) AND NOT {MINE}", (year, *NOT_SPENT)).fetchone()
     cats = [dict(r) for r in con.execute(
         "SELECT category, COALESCE(SUM(amount - COALESCE(refunded, 0)), 0) AS total, COUNT(*) AS n FROM expenses WHERE substr(date, 1, 4) = ?"
         " GROUP BY category ORDER BY total DESC", (year,))]
@@ -66,7 +70,7 @@ def summary(con, year):
         "expenses": expense_total, "categories": cats, "total_out": kept[1] + expense_total,
         "checkouts": len(wins) + len(lost), "good": good, "cancelled": cancelled, "failed": len(lost),
         "rate": _rate(good, len(wins) + len(lost)), "sites": boards["site"], "bots": boards["bot"],
-        "income": sales.year_income(con, year),
+        "income": sales.year_income(con, year), "others": theirs[0], "others_spend": theirs[1],
     }
 
 
@@ -74,8 +78,9 @@ def spend_breakdown(con, year):
     """Where a year's spend comes from: orders by store, the biggest orders, botting receipts by vendor, and
     charges on botting-only cards, so a number that looks too big can be traced and corrected."""
     year = str(year)
+    others.ensure(con)
     marks = ",".join("?" * len(NOT_SPENT))
-    kept = f"{ORDER_DAY} = ? AND COALESCE(shipping_status, '') NOT IN ({marks})"
+    kept = f"{ORDER_DAY} = ? AND COALESCE(shipping_status, '') NOT IN ({marks}) AND {MINE}"
     stores = [dict(r) for r in con.execute(
         f"SELECT COALESCE(retailer, '?') AS name, COUNT(*) AS n, SUM(total) AS total FROM tracked_orders WHERE {kept}"
         " GROUP BY lower(COALESCE(retailer, '?')) ORDER BY total DESC LIMIT 25", (year, *NOT_SPENT))]

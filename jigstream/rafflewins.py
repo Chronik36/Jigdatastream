@@ -365,12 +365,16 @@ def status(row, now=None):
 def rows(con, show="all", now=None):
     """Saved wins sorted by account, then product type, then deadline, each with its status."""
     ensure(con)
+    from . import others
+    index = others._index(con)  # accounts that are someone else's (others.py): their wins carry a "For" tag
     out = []
     for r in con.execute("SELECT * FROM raffle_wins ORDER BY account COLLATE NOCASE, type COLLATE NOCASE,"
                          " deadline, received").fetchall():
         d = dict(r)
         d["status"] = status(d, now)
-        if show == "all" or d["status"] == show or (show == "tobuy" and d["status"] in ("due", "open")):
+        d["for_other"] = others.who_by_rule(index, email=d["account"]) if index else None
+        if show == "all" or d["status"] == show or (show == "tobuy" and d["status"] in ("due", "open")) \
+                or (show == "others" and d["for_other"]):
             out.append(d)
     return out
 
@@ -431,7 +435,7 @@ def grouped(wins, by="product"):
 # What a win's card opens to (everything that isn't product, date and status).
 SHEET_FIELDS = ("id", "product", "product_full", "type", "account", "first_name", "received", "deadline", "deadline_text",
                 "status", "bought", "order_id", "order_number", "order_status", "checkout_id", "checkout_bot", "tcin",
-                "inbox")
+                "inbox", "for_other")
 
 
 def short_title(title):
@@ -1019,7 +1023,7 @@ def _blueprint():
     @bp.get("/raffles")
     def page():
         show = request.args.get("show", "all")
-        show = show if show in ("all", "tobuy", "due", "bought", "missed", "open") else "all"
+        show = show if show in ("all", "tobuy", "due", "bought", "missed", "open", "others") else "all"
         c = con()
         tidy_win_checks(c)
         fold_win_checks(c)  # win checks Target has since emailed about, deadlines for the ones it hasn't
@@ -1027,11 +1031,12 @@ def _blueprint():
         match_checkouts(c)
         everything = rows(c)
         wins = [w for w in everything if show == "all" or w["status"] == show
-                or (show == "tobuy" and w["status"] in ("due", "open"))]
+                or (show == "tobuy" and w["status"] in ("due", "open")) or (show == "others" and w["for_other"])]
         by = request.args.get("by") if request.args.get("by") in ("date", "account") else "product"
         groups = grouped(wins, by)
         counts = {k: sum(1 for w in everything if w["status"] == k) for k in ("due", "open", "bought", "missed")}
         counts["tobuy"] = counts["due"] + counts["open"]
+        counts["others"] = sum(1 for w in everything if w["for_other"])
         soonest = min((w["deadline"] for w in everything if w["status"] == "due"), default="")
         info = {w["id"]: {k: w.get(k) for k in SHEET_FIELDS} for w in wins}
         return render_template("raffles.html", groups=groups, by=by, show=show, counts=counts, total=len(everything),
