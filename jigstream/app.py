@@ -32,7 +32,10 @@ STATUS_CHOICES = ["ordered", "in_transit", "out_for_delivery", "delivered", "can
 MOVES = ("not_an_order", "expense", "sale")
 STATUS_LABELS = {"shipped": "In transit", "in_transit": "In transit", "out_for_delivery": "Out for delivery",
                  "not_an_order": "Not an order (remove)", "expense": "Botting expense (move to Expenses)",
-                 "sale": "A sale / payout (move to Sales)"}
+                 "sale": "A sale / payout (move to Sales)", "not_mine": "Not my order (someone else's)",
+                 "mine": "My order"}
+# Whose order it is (others.py): in every status picker, under the statuses. Not a shipping status.
+WHOSE = ("not_mine", "mine")
 # Any carrier, when the email didn't say which: a free page that detects the carrier from the number.
 ANY_CARRIER_URL = "https://parcelsapp.com/en/tracking/{}"
 
@@ -98,7 +101,7 @@ def create_app(db_path=None):
                 "ai": app.config.get("AI_STATE"), "syncing": app.config["SYNC_STATE"],
                 "whats_new": updater.whats_new_pending() is not None,
                 "ui_theme": os.environ.get("UI_THEME", "dark"), "ui_reveal": os.environ.get("UI_REVEAL") == "1",
-                "edit_statuses": STATUS_CHOICES}
+                "edit_statuses": STATUS_CHOICES, "whose_choices": WHOSE}
 
     @app.post("/prefs/theme")
     def set_theme():
@@ -267,6 +270,11 @@ def create_app(db_path=None):
         """The base address an order shipped to, for linking to everything at that address."""
         return lookup.label_of(drop.order_address(dict(order)))
 
+    @app.template_filter("whose")
+    def whose(who):
+        """The tag on something that isn't yours: "Not mine", or "For Sam" when you gave a name."""
+        return "Not mine" if not who or who == others.SOMEONE else f"For {who}"
+
     @app.template_filter("status_label")
     def status_label(status):
         status = status or "unknown"
@@ -379,8 +387,15 @@ def create_app(db_path=None):
         store = Store(con())
         row = next((c for c in stuck.cross_reference(store.db) if c["id"] == checkout_id), None)
         back = mobile.back_url() or url_for("drop_page")
-        if row is None or verdict not in ("good", "cancelled", "not_order", "auto"):
+        if row is None or verdict not in ("good", "cancelled", "not_order", "auto", "not_mine", "mine"):
             flash("Couldn't save that.")
+            return redirect(back)
+        if verdict in WHOSE:  # whose checkout it is, kept apart from Good / Cancelled
+            others.mark(store.db, "checkout", checkout_id, others.SOMEONE if verdict == "not_mine" else None)
+            if row["order"]:
+                others.set_order(store.db, row["order"]["id"], others.SOMEONE if verdict == "not_mine" else "")
+            flash(f"{row['site'] or 'That'} checkout is " + ("not yours: left out of your checkout and order numbers."
+                                                            if verdict == "not_mine" else "yours again."))
             return redirect(back)
         drop.set_verdict(store.db, checkout_id, verdict)
         o, said = row["order"], f"{row['site'] or 'That'} checkout"
@@ -547,6 +562,13 @@ def create_app(db_path=None):
         if order and status in ("expense", "sale"):
             flash(ordersheet.move_out(store, order, status))
             return redirect(back or url_for("orders"))
+        if order and status in WHOSE:
+            others.set_order(store.db, order_id, "" if status == "mine" else (order.get("for_other") or others.SOMEONE))
+            logger.info("order %s marked %s by hand", order_id, status)
+            flash(f"{order['retailer'] or 'That order'} {order['order_number'] or ''} is "
+                  + ("yours again: back in your numbers." if status == "mine"
+                     else "not yours: it stays listed with a tag, but it's out of your spend, counts and market value."))
+            return redirect(back or url_for("orders") + f"#order-{order_id}")
         if not order or status not in STATUSES:
             flash("Couldn't save that status.")
             return redirect(url_for("orders"))

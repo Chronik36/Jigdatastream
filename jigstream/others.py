@@ -62,7 +62,8 @@ def norm(kind, value):
 
 def rules(con):
     ensure(con)
-    return [dict(r) for r in con.execute("SELECT kind, value, who, created_at FROM for_others ORDER BY lower(who), kind, value")]
+    return [dict(r) for r in con.execute("SELECT kind, value, who, created_at FROM for_others WHERE kind IN ('email', 'profile')"
+                                         " ORDER BY lower(who), kind, value")]
 
 
 def _index(con):
@@ -86,10 +87,17 @@ def apply(con):
     """Bring every order not picked by hand in line with the rules. Returns how many changed."""
     ensure(con)
     index = _index(con)
+    # A raffle win you said isn't yours takes the order it was bought with along, also one found later.
+    won = {}
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'raffle_wins'").fetchone():
+        wins = marks(con, "win")
+        for w in con.execute("SELECT id, order_id FROM raffle_wins WHERE order_id IS NOT NULL"):
+            if w["id"] in wins:
+                won[w["order_id"]] = wins[w["id"]]
     changed = 0
     for o in con.execute("SELECT id, recipient_email, account, profile_name, for_other FROM tracked_orders"
                          " WHERE COALESCE(for_other_manual, 0) = 0").fetchall():
-        want = who_by_rule(index, o["recipient_email"], o["account"], o["profile_name"]) if index else None
+        want = won.get(o["id"]) or (who_by_rule(index, o["recipient_email"], o["account"], o["profile_name"]) if index else None)
         if (o["for_other"] or None) != want:
             con.execute("UPDATE tracked_orders SET for_other = ? WHERE id = ?", (want, o["id"]))
             changed += 1
@@ -129,6 +137,24 @@ def set_order(con, order_id, who):
         con.execute("UPDATE tracked_orders SET for_other = ?, for_other_manual = 1 WHERE id = ?",
                     (clean_who(who) if who else None, order_id))
         con.commit()
+
+
+def mark(con, kind, item_id, who):
+    """A checkout ("checkout") or raffle win ("win") marked not yours (who) or yours again (None)."""
+    ensure(con)
+    if who is None:
+        con.execute("DELETE FROM for_others WHERE kind = ? AND value = ?", (kind, str(item_id)))
+    else:
+        con.execute("INSERT INTO for_others (kind, value, who, created_at) VALUES (?, ?, ?, ?)"
+                    " ON CONFLICT(kind, value) DO UPDATE SET who = excluded.who", (kind, str(item_id), clean_who(who), now()))
+    con.commit()
+
+
+def marks(con, kind):
+    """{checkout or win id: who} for the ones marked not yours."""
+    ensure(con)
+    return {int(r[0]): r[1] for r in con.execute("SELECT value, who FROM for_others WHERE kind = ?", (kind,))
+            if str(r[0]).isdigit()}
 
 
 def mine(orders):

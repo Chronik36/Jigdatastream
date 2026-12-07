@@ -14,7 +14,7 @@
 <input type="hidden" name="back" id="qe-back">
 <b id="qe-title"></b><span class="muted small" id="qe-note"></span>
 <input name="price" id="qe-price" inputmode="decimal" autocomplete="off" placeholder="45.00">
-<select name="status" id="qe-status">{% for c in edit_statuses %}{% if c == "not_an_order" %}<option disabled>──────────</option>{% endif %}<option value="{{c}}">{{c|status_label}}</option>{% endfor %}</select>
+<select name="status" id="qe-status">{% for c in edit_statuses %}{% if c == "not_an_order" %}<option disabled>──────────</option>{% endif %}<option value="{{c}}">{{c|status_label}}</option>{% endfor %}<option disabled>──────────</option>{% for w in whose_choices %}<option value="{{w}}">{{w|status_label}}</option>{% endfor %}</select>
 <div class="row"><button type="button" class="ghost" id="qe-cancel">Cancel</button><button>Save and teach</button></div></form></dialog>
 <script>
 (function () {

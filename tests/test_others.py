@@ -45,7 +45,7 @@ def test_marking_one_order_leaves_it_out_of_the_numbers(tmp_path, monkeypatch):
     assert sales.month_numbers(con, "2026-11")["bought"] == 40.0
     assert [h["order_id"] for h in market.held(con)] == [mine]
     page = c.get("/orders?day=all").get_data(as_text=True)
-    assert "For Sam Example" in page and "For others" in page
+    assert "For Sam Example" in page and "Not mine <b>" in page
     listed = c.get("/orders?show=others").get_data(as_text=True)
     assert f'id="order-{theirs}"' in listed and f'id="order-{mine}"' not in listed
     spent = c.get("/orders?show=spent").get_data(as_text=True)
@@ -88,6 +88,62 @@ def test_account_and_profile_rules_cover_every_order_and_hand_picks_win(tmp_path
     assert Store(con).order(a)["for_other"] == "Alex"  # marked on its own sheet: stays
 
 
+def test_not_my_order_from_any_status_picker(tmp_path, monkeypatch):
+    app, con = _app(tmp_path, monkeypatch)
+    mine = _order(con, 1, total=40.0)
+    theirs = _order(con, 2, total=60.0)
+    c = app.test_client()
+    page = c.get("/orders?day=all").get_data(as_text=True)
+    assert 'value="not_mine"' in page  # the tap-to-fix status picker on every page
+    assert 'value="not_mine"' in c.get("/tracking").get_data(as_text=True)
+    c.post(f"/orders/{theirs}/label", data={"status": "not_mine", "back": "1"})
+    o = Store(con).order(theirs)
+    assert o["for_other"] == others.SOMEONE and o["shipping_status"] == "ordered"  # the shipping status is untouched
+    assert Store(con).stats()["order_total"] == 40.0
+    assert "Not mine" in c.get("/orders?day=all").get_data(as_text=True)
+    assert 'value="mine"' in c.get(f"/orders/{theirs}/sheet").get_data(as_text=True)
+    c.post(f"/orders/{theirs}/label", data={"status": "mine", "back": "1"})
+    assert not Store(con).order(theirs)["for_other"] and Store(con).stats()["order_total"] == 100.0
+    assert mine
+
+
+def test_not_my_checkout_on_drops(tmp_path, monkeypatch):
+    from jigstream import drop, stuck
+    app, con = _app(tmp_path, monkeypatch)
+    for i, profile in enumerate(("P1", "P2")):
+        con.execute("INSERT INTO checkouts (fingerprint, bot, status, site, product, profile, ts) VALUES (?,?,?,?,?,?,?)",
+                    (f"f{i}", "Bot", "success", "Shop", "Made Up Box", profile, "2026-11-20T10:00:00+00:00"))
+    con.commit()
+    ids = [r[0] for r in con.execute("SELECT id FROM checkouts ORDER BY id")]
+    assert drop.report(con)["tally"]["tries"] == 2
+    c = app.test_client()
+    day = drop.rows(con)[0]["day"]
+    assert 'value="not_mine"' in c.get(f"/drop?site=Shop&day={day}").get_data(as_text=True)
+    c.post(f"/drop/{ids[1]}/verdict", data={"verdict": "not_mine"})
+    assert drop.report(con)["tally"]["tries"] == 1
+    assert stuck.counts(stuck.cross_reference(con))["all"] == 1
+    assert "not mine" in c.get(f"/drop?site=Shop&day={day}").get_data(as_text=True)
+    c.post(f"/drop/{ids[1]}/verdict", data={"verdict": "mine"})
+    assert drop.report(con)["tally"]["tries"] == 2
+
+
+def test_not_my_win_takes_its_order_along(tmp_path, monkeypatch):
+    app, con = _app(tmp_path, monkeypatch)
+    rafflewins.save(con, [rafflewins.parse_win(win_email(to="fake.alias07@icloud.com"))])
+    wid = rafflewins.rows(con)[0]["id"]
+    o = _order(con, 1, recipient_email="fake.alias07@icloud.com")
+    c = app.test_client()
+    c.post(f"/raffles/{wid}/mine", data={"mine": "0"}, headers={"X-Requested-With": "fetch"})
+    assert rafflewins.rows(con)[0]["for_other"] == others.SOMEONE
+    con.execute("UPDATE raffle_wins SET order_id = ?, order_by_hand = 1 WHERE id = ?", (o, wid))  # matched to its order later
+    con.commit()
+    others.apply(con)
+    assert Store(con).order(o)["for_other"] == others.SOMEONE
+    assert "Not mine" in c.get("/raffles").get_data(as_text=True)
+    c.post(f"/raffles/{wid}/mine", data={"mine": "1"}, headers={"X-Requested-With": "fetch"})
+    assert not rafflewins.rows(con)[0]["for_other"] and not Store(con).order(o)["for_other"]
+
+
 def test_raffle_wins_on_someone_elses_account_carry_the_tag(tmp_path, monkeypatch):
     app, con = _app(tmp_path, monkeypatch)
     rafflewins.save(con, [rafflewins.parse_win(win_email(to="fake.friend@icloud.com"))])
@@ -99,7 +155,7 @@ def test_raffle_wins_on_someone_elses_account_carry_the_tag(tmp_path, monkeypatc
     assert Store(con).order(o)["for_other"] == "Jo"
     assert rafflewins.rows(con)[0]["for_other"] == "Jo"
     page = c.get("/raffles").get_data(as_text=True)
-    assert "For Jo" in page and "show=others" in page
+    assert "For Jo" in page and "show=others" in page  # older account marks still work
     assert "fake.friend@icloud.com" in c.get("/raffles?show=others").get_data(as_text=True)
 
 

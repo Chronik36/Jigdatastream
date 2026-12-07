@@ -366,13 +366,14 @@ def rows(con, show="all", now=None):
     """Saved wins sorted by account, then product type, then deadline, each with its status."""
     ensure(con)
     from . import others
-    index = others._index(con)  # accounts that are someone else's (others.py): their wins carry a "For" tag
+    index = others._index(con)
+    not_mine = others.marks(con, "win")  # wins you marked someone else's (others.py) carry a "Not mine" tag
     out = []
     for r in con.execute("SELECT * FROM raffle_wins ORDER BY account COLLATE NOCASE, type COLLATE NOCASE,"
                          " deadline, received").fetchall():
         d = dict(r)
         d["status"] = status(d, now)
-        d["for_other"] = others.who_by_rule(index, email=d["account"]) if index else None
+        d["for_other"] = not_mine.get(d["id"]) or (others.who_by_rule(index, email=d["account"]) if index else None)
         if show == "all" or d["status"] == show or (show == "tobuy" and d["status"] in ("due", "open")) \
                 or (show == "others" and d["for_other"]):
             out.append(d)
@@ -1071,6 +1072,19 @@ def _blueprint():
     @bp.post("/raffles/<int:win_id>/title")
     def retitle(win_id):
         set_title(con(), win_id, request.form.get("title", ""))
+        return jsonify(ok=True) if request.headers.get("X-Requested-With") else redirect(request.referrer or "/raffles")
+
+    @bp.post("/raffles/<int:win_id>/mine")
+    def mine(win_id):
+        """Not my win (someone else's) or mine again; its order follows, so it leaves or rejoins your numbers."""
+        from . import others
+        c = con()
+        theirs = request.form.get("mine") == "0"
+        others.mark(c, "win", win_id, others.SOMEONE if theirs else None)
+        w = c.execute("SELECT order_id FROM raffle_wins WHERE id = ?", (win_id,)).fetchone()
+        if w and w["order_id"]:
+            others.set_order(c, w["order_id"], others.SOMEONE if theirs else "")
+        others.apply(c)
         return jsonify(ok=True) if request.headers.get("X-Requested-With") else redirect(request.referrer or "/raffles")
 
     @bp.get("/raffles/<int:win_id>/orders")
