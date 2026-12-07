@@ -35,14 +35,15 @@ order: skipped ones, ones called "not relevant", and receipts filed as supplies.
 </div>
 
 <div class="panel">
-<h3 style="margin-top:0">Ads that had become orders</h3>
+<h3 style="margin-top:0">Ads and food orders that had become orders</h3>
 <p class="muted" style="margin-top:0">A store newsletter (a comic shop's "new this week" with Pokémon and One Piece packs and their prices)
 isn't an order. The AI used to read the prices next to each product as what you paid, which threw off totals. Now an email
 only becomes an order when it shows a real purchase: an order or confirmation number, a receipt, a payment, or shipping news.
 Orders saved before were checked once against their emails; the ones below showed none of that and were taken out.
-To teach the AI another one, open the order and pick <b>Edit › What its emails are › Ad / newsletter</b>, or press <b>It's an ad</b>.</p>
+Food and restaurant orders (delivery apps, takeout) are left out too, unless they name a resale word.
+To teach the AI another one, open the order and pick <b>Edit › What its emails are › Ad / newsletter</b> or <b>Food / restaurant order</b>.</p>
 {% if ads %}<table class="rs-ads"><thead><tr><th>Store</th><th>Email</th><th>Was counted</th><th></th></tr></thead><tbody>
-{% for a in ads %}<tr><td><b>{{a.retailer or "?"}}</b><div class="muted" style="font-size:12px">{{(a.removed_at or "")[:10]}}</div></td>
+{% for a in ads %}<tr><td><b>{{a.retailer or "?"}}</b><div class="muted" style="font-size:12px">{{"Food · " if a.why == "food"}}{{(a.removed_at or "")[:10]}}</div></td>
 <td>{{a.subject or "-"}}{% if a["items"] %}<div class="muted" style="font-size:12px">{{a["items"][:3]|join(", ")}}{% if a["items"]|length > 3 %} +{{a["items"]|length - 3}} more{% endif %}</div>{% endif %}</td>
 <td>{{a.total|money(a.currency)}}</td>
 <td><form method="post" action="{{url_for('resale.ad_back', order_id=a.id)}}"><button class="ghost">It was an order, put it back</button></form></td></tr>{% endfor %}

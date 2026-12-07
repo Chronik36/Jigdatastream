@@ -31,6 +31,7 @@ LABELS = {
     "bank": ("Bank or card alert", {"kind": "other", "what": "bank or card alert"}),
     "survey": ("Review or survey request", {"kind": "other", "what": "review or survey request"}),
     "personal": ("Personal email", {"kind": "other", "what": "personal email"}),
+    "food": ("Food / restaurant order", {"kind": "other", "what": "food or restaurant order"}),
 }
 NOT_ORDER = [k for k, (_, t) in LABELS.items() if t["kind"] == "other"]
 QUICK_FILTERS = {

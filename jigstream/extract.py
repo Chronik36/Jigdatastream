@@ -53,7 +53,7 @@ Decide "kind":
 - "order": a purchase of physical goods from a store (order confirmation, shipping notice, delivery notice, cancellation, refund, return).
 - "botting_expense": a receipt for tools used for retail botting or reselling automation. Judge from what was bought, not who sent it, because new sellers appear all the time. Examples: proxies (residential, ISP, datacenter, per-GB data plans), bot software licenses, keys or renewals, cook group or Discord memberships (often sold through whop.com), captcha solving credits, servers/VPS, ACO (auto-checkout) services, aged or generated accounts.
 - "sale": you SOLD something on a resale marketplace or selling app ({", ".join(SELL_PLATFORMS)}, or any other) and are being paid: "you sold", "you made the sale", "your item sold", "payout sent", "you've been paid", "cash out". Selling or trading in to a buyback app or shop is a sale too (Tradepost, a card shop's buylist): "trade-in complete", "offer accepted", "we received your cards", "payment sent", "store credit added"; the amount you get is the payout. Buying on eBay or similar is an "order", not a sale.
-- "other": anything else: marketing, newsletters, account notices, receipts unrelated to retail or botting. Payment reminders, unpaid or upcoming invoices and "your plan will renew" notices are "other": only money actually charged counts.
+- "other": anything else: marketing, newsletters, account notices, receipts unrelated to retail or botting. Food and restaurant orders are "other" too: food delivery apps, takeout, a restaurant's online order, a coffee or meal receipt. Payment reminders, unpaid or upcoming invoices and "your plan will renew" notices are "other": only money actually charged counts.
 
 For orders, a cancellation email ("your order was cancelled", "we couldn't process your order") is kind "order" with shipping_status "cancelled", and its order_number is the order it cancels. Copy the order number exactly as written.
 
@@ -199,6 +199,41 @@ def purchase_proof(email):
     text = f"{email.subject}\n{(email.body or '')[:20000]}"
     return bool(PROOF_WORDS.search(text) or find_tracking(text)[0] or cancel_signal(email)
                 or find_order_number(email))
+
+
+# Food and restaurant orders (delivery apps, takeout, a restaurant's online ordering) are not retail orders. Told
+# apart by what the email says, never by a list of apps or restaurants: a courier tip, "your food is on its way",
+# a restaurant, menu-style items. Delivery apps also bring things from stores, so a tip alone is not enough.
+FOOD_SURE = re.compile(
+    r"\b(your (food|meal|dinner|lunch|breakfast)( order)? (is|was|has been|will be) (on (its|the) way|ready|"
+    r"being prepared|picked up|delivered|arriving)|enjoy your (meal|food)|bon app[eé]tit|"
+    r"(the )?restaurant (is|has) (preparing|accepted|confirmed|started)|preparing your (food|meal)|"
+    r"(food|meal) (delivery|order) (confirmation|receipt)|order (is )?ready for (pick ?up|takeout) at the restaurant)\b",
+    re.I)
+FOOD_PLACE = re.compile(
+    r"\b(restaurants?|takeout|take-out|carry-?out|dine-?in|your meal|your food|menu items?|pizzeria|taqueria|"
+    r"eatery|food (delivery|order))\b", re.I)
+FOOD_COURIER = re.compile(
+    r"\b((driver|dasher|courier|delivery person|rider|shopper)( tip|'s tip)|tip (for|to) (your|the) "
+    r"(driver|dasher|courier|rider)|your (dasher|courier|driver) (is|has)|leave at door|hand it to me)\b", re.I)
+FOOD_ITEMS = re.compile(
+    r"\b(pizzas?|burgers?|cheeseburgers?|fries|wings|tacos?|burritos?|burrito bowls?|sandwich(es)?|sushi|"
+    r"ramen|pho|noodles|pasta|salads?|nuggets|tenders|chicken|quesadillas?|nachos|curry|fried rice|dumplings|"
+    r"bagels?|donuts?|doughnuts?|smoothies?|milkshakes?|lattes?|iced coffee|fountain drink|lemonade|"
+    r"combo meal|kids meal|appetizers?|entr[eé]es?|extra sauce|no onions?|well done)\b", re.I)
+
+
+def food_order(email):
+    """Whether the email is a food or restaurant order (delivery app, takeout, a restaurant's own ordering),
+    which BotTrack leaves out of Orders. Judged from wording, so it works for any app or restaurant."""
+    text = f"{email.subject}\n{(email.body or '')[:20000]}"
+    if find_tracking(text)[0]:
+        return False  # a parcel with carrier tracking is a shipped order, not dinner
+    if FOOD_SURE.search(text):
+        return True
+    foods = {m.group(0).lower().rstrip("s") for m in FOOD_ITEMS.finditer(text)}
+    place, courier = bool(FOOD_PLACE.search(text)), bool(FOOD_COURIER.search(text))
+    return (place and (courier or len(foods) >= 2)) or (courier and len(foods) >= 2)
 
 
 def botting_signals(email):
