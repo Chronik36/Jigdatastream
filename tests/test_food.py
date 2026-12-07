@@ -3,7 +3,7 @@ import unittest
 
 from jigstream import db, inbox, resale
 from jigstream.config import Config
-from jigstream.extract import food_order
+from jigstream.extract import food_kind, food_order
 from jigstream.mail import Email
 from jigstream.orderstore import Store
 from jigstream.sync import clean_food_orders, run_sync
@@ -39,6 +39,18 @@ Burger buns  $3.00  Pizza rolls $5.00
 Driver tip $3.00
 Total $35.00"""
 
+GROCERY = """Your grocery order is complete
+Your shopper picked 5 items. 1 item was substituted.
+Whole Milk 1 gal  $3.99
+Large Eggs 12ct   $4.29
+Bananas 2.1 lb @ $0.59/lb  $1.24
+Sliced Cheese     $3.49
+Total $14.51"""
+RECEIPT = """Example Market e-receipt
+Thank you for shopping with us today
+BREAD 2.99  BUTTER 4.49  CEREAL 3.99  YOGURT 1.29  CHIPS 3.49
+TOTAL 16.25"""
+
 
 def mail(subject, body, mid=None):
     return Email(mid or f"<{subject}@x>", "Example <orders@example.test>", subject, "2026-11-20T18:00:00+00:00",
@@ -65,8 +77,16 @@ class DetectTests(unittest.TestCase):
         self.assertFalse(food_order(mail("Order confirmation", RETAIL)))  # kitchen things are not dinner
         self.assertFalse(food_order(mail("Shipped", SHIPPED)))  # carrier tracking: a parcel
 
+    def test_grocery_orders(self):
+        self.assertEqual(food_kind(mail("Your order", GROCERY)), "grocery")
+        self.assertEqual(food_kind(mail("Receipt", RECEIPT)), "grocery")
+        self.assertEqual(food_kind(mail("Your order", DELIVERY)), "food")
+        self.assertIsNone(food_kind(mail("Order confirmation", RETAIL)))
+        self.assertIsNone(food_kind(mail("Shipped", SHIPPED)))
+
     def test_label_teaches_food(self):
         self.assertIn("food", inbox.NOT_ORDER)
+        self.assertIn("grocery", inbox.NOT_ORDER)
 
 
 class SyncTests(unittest.TestCase):
@@ -102,6 +122,17 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(clean_food_orders(Config(), self.store, opener=lambda a, m: by_id[m]), 0)  # once
         self.assertTrue(resale.put_back(self.store.db, taken[0]["id"]))
         self.assertEqual(len(self.store.orders()), 2)
+        resale.state(self.store.db, "food_cleaned_v2", "")  # a later, wider check never takes it out again
+        self.store.db.execute("DELETE FROM resale_state WHERE key = 'food_cleaned_v2'")
+        self.assertEqual(clean_food_orders(Config(), self.store, opener=lambda a, m: by_id[m]), 0)
+        self.assertEqual(len(self.store.orders()), 2)
+
+    def test_clean_takes_out_groceries(self):
+        g = mail("Your order", GROCERY)
+        self.store.save(g, dict(ORDER, retailer="Example Market", items=[{"name": "Whole Milk"}], total=14.51))
+        self.assertEqual(clean_food_orders(Config(), self.store, opener=lambda a, m: g), 1)
+        self.assertEqual(resale.ad_orders(self.store.db)[0]["why"], "grocery")
+        self.assertEqual(self.store.orders(), [])
 
 
 if __name__ == "__main__":

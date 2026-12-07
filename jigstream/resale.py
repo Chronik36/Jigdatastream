@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS resale_state (key TEXT PRIMARY KEY, value TEXT);
 -- Orders taken out because their emails were ads (no order number, receipt or payment), kept so Put back works.
 CREATE TABLE IF NOT EXISTS ad_orders (order_id INTEGER PRIMARY KEY, row TEXT, subject TEXT, removed_at TEXT);
 CREATE TABLE IF NOT EXISTS ad_checked (order_id INTEGER PRIMARY KEY);
+-- Orders you put back: never taken out again by a later check.
+CREATE TABLE IF NOT EXISTS kept_orders (order_id INTEGER PRIMARY KEY);
 """
 
 
@@ -211,7 +213,8 @@ def ad_candidates(con, limit=300):
 FOOD_HINT = re.compile(
     r"(restaurant|takeout|take-out|carry-?out|dine-?in|meal|food|dinner|lunch|breakfast|pizza|burger|fries|wings|taco|"
     r"burrito|sandwich|sushi|ramen|noodle|pasta|salad|nugget|chicken|quesadilla|nacho|curry|dumpling|bagel|donut|"
-    r"smoothie|milkshake|latte|lemonade|appetizer|entr[eé]e|dasher|courier|eats|delivery from)", re.I)
+    r"smoothie|milkshake|latte|lemonade|appetizer|entr[eé]e|dasher|courier|eats|delivery from|grocer|shopper|"
+    r"market|supermarket|milk|eggs|bread|banana|cheese|yogurt|cereal|produce|beef|frozen)", re.I)
 
 
 def food_candidates(con, limit=5000):
@@ -224,7 +227,8 @@ def food_candidates(con, limit=5000):
     for r in con.execute(
             "SELECT * FROM tracked_orders WHERE COALESCE(status_manual, 0) = 0" + edited +
             " AND COALESCE(tracking_number, '') = '' AND COALESCE(message_ids, '[]') != '[]'"
-            " AND message_ids NOT LIKE '%manual:%' ORDER BY id DESC LIMIT ?", (limit,)):
+            " AND message_ids NOT LIKE '%manual:%' AND id NOT IN (SELECT order_id FROM kept_orders)"
+            " ORDER BY id DESC LIMIT ?", (limit,)):
         o = dict(r)
         ids = json.loads(o["message_ids"] or "[]")
         subjects = [s[0] or "" for s in con.execute(
@@ -246,7 +250,7 @@ def take_out_ad(con, order, subject="", why=None):
     con.execute("INSERT OR IGNORE INTO ad_checked VALUES (?)", (order["id"],))
     con.commit()
     logger.info("order %s taken out: its emails are %s", order["id"],
-                "a food or restaurant order" if why == "food" else "ads")
+                {"food": "a food or restaurant order", "grocery": "a grocery order"}.get(why, "ads"))
 
 
 def mark_ad_checked(con, order_id):
@@ -281,6 +285,7 @@ def put_back(con, order_id):
                     [(i,) for i in json.loads(o.get("message_ids") or "[]")])
     con.execute("DELETE FROM ad_orders WHERE order_id = ?", (order_id,))
     con.execute("INSERT OR IGNORE INTO ad_checked VALUES (?)", (order_id,))
+    con.execute("INSERT OR IGNORE INTO kept_orders VALUES (?)", (order_id,))
     con.commit()
     return True
 

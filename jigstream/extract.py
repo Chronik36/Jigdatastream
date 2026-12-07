@@ -53,7 +53,7 @@ Decide "kind":
 - "order": a purchase of physical goods from a store (order confirmation, shipping notice, delivery notice, cancellation, refund, return).
 - "botting_expense": a receipt for tools used for retail botting or reselling automation. Judge from what was bought, not who sent it, because new sellers appear all the time. Examples: proxies (residential, ISP, datacenter, per-GB data plans), bot software licenses, keys or renewals, cook group or Discord memberships (often sold through whop.com), captcha solving credits, servers/VPS, ACO (auto-checkout) services, aged or generated accounts.
 - "sale": you SOLD something on a resale marketplace or selling app ({", ".join(SELL_PLATFORMS)}, or any other) and are being paid: "you sold", "you made the sale", "your item sold", "payout sent", "you've been paid", "cash out". Selling or trading in to a buyback app or shop is a sale too (Tradepost, a card shop's buylist): "trade-in complete", "offer accepted", "we received your cards", "payment sent", "store credit added"; the amount you get is the payout. Buying on eBay or similar is an "order", not a sale.
-- "other": anything else: marketing, newsletters, account notices, receipts unrelated to retail or botting. Food and restaurant orders are "other" too: food delivery apps, takeout, a restaurant's online order, a coffee or meal receipt. Payment reminders, unpaid or upcoming invoices and "your plan will renew" notices are "other": only money actually charged counts.
+- "other": anything else: marketing, newsletters, account notices, receipts unrelated to retail or botting. Food and grocery orders are "other" too: food delivery apps, takeout, a restaurant's online order, a coffee or meal receipt, grocery delivery or pickup, a grocery store receipt. Payment reminders, unpaid or upcoming invoices and "your plan will renew" notices are "other": only money actually charged counts.
 
 For orders, a cancellation email ("your order was cancelled", "we couldn't process your order") is kind "order" with shipping_status "cancelled", and its order_number is the order it cancels. Copy the order number exactly as written.
 
@@ -234,6 +234,35 @@ def food_order(email):
     foods = {m.group(0).lower().rstrip("s") for m in FOOD_ITEMS.finditer(text)}
     place, courier = bool(FOOD_PLACE.search(text)), bool(FOOD_COURIER.search(text))
     return (place and (courier or len(foods) >= 2)) or (courier and len(foods) >= 2)
+
+
+# Grocery orders (delivery, pickup or an in-store receipt of everyday food) are left out too, unless they name a
+# resale word. Again judged from wording only: grocery talk ("your grocery order", substitutions, your shopper)
+# with groceries, or a basket that is mostly groceries.
+GROCERY_SURE = re.compile(
+    r"\b(grocer(y|ies)|your shopper|substitut(ed|ion|ions|e)|replaced (it )?with|produce|bag fee|bottle deposit|"
+    r"ebt|snap eligible|per lb|/ ?lb\b|lb @)", re.I)
+GROCERY_ITEMS = re.compile(
+    r"\b(milk|eggs|bread|bananas?|apples?|avocados?|tomato(es)?|onions?|potato(es)?|lettuce|spinach|carrots?|"
+    r"broccoli|berries|strawberries|grapes|lemons?|limes?|cheese|butter|yogurt|cereal|oatmeal|crackers|chips|"
+    r"juice|sparkling water|ground beef|chicken breasts?|chicken thighs|bacon|sausage|ham|turkey|steak|salmon|"
+    r"shrimp|rice|flour|sugar|ground coffee|coffee beans|frozen|deli|creamer|tortillas|peanut butter|jelly|"
+    r"ketchup|mayo|mayonnaise|salsa|hummus|cookies|ice cream|soup|beans)\b", re.I)
+
+
+def grocery_order(email):
+    """Whether the email is a grocery order (delivery, pickup or store receipt of everyday food)."""
+    text = f"{email.subject}\n{(email.body or '')[:20000]}"
+    if find_tracking(text)[0]:
+        return False
+    items = {m.group(0).lower() for m in GROCERY_ITEMS.finditer(text)}
+    return bool(GROCERY_SURE.search(text) and items) or len(items) >= 4
+
+
+def food_kind(email):
+    """'food' for a restaurant or food delivery order, 'grocery' for groceries, else None. Both stay out of
+    Orders unless they name a resale word."""
+    return "food" if food_order(email) else "grocery" if grocery_order(email) else None
 
 
 def botting_signals(email):

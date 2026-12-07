@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from . import resale, sales
-from .extract import MONEY, extract, food_order, looks_like_purchase, platforms_named, purchase_proof, resale_hits
+from .extract import MONEY, extract, food_kind, looks_like_purchase, platforms_named, purchase_proof, resale_hits
 from .llm import LLMError, from_config as llm_for
 from .mail import bottrack_own, fetch_emails, newest_emails
 from . import packs
@@ -82,10 +82,10 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
         counts["skipped"] += 1
         logger.debug("skipped (no price or tracking): %s | %s", email.sender, email.subject[:80])
         return
-    if not seller and food_order(email) and not resale_hits(email, words):  # dinner from a delivery app or restaurant
+    if not seller and (food := food_kind(email)) and not resale_hits(email, words):  # dinner or groceries
         store.record_email(email, "skipped")
         counts["skipped"] += 1
-        logger.info("skipped (food or restaurant order): %s | %s", email.sender, email.subject[:80])
+        logger.info("skipped (%s order): %s | %s", food, email.sender, email.subject[:80])
         return
     if quiet and sender_address(email.sender) in quiet and not TRANSACTIONAL.search(email.subject or "") \
             and not (resale_hits(email, words) and purchase_proof(email)):
@@ -405,12 +405,12 @@ def clean_ad_orders(config, store, stop=None, opener=None):
 
 
 def clean_food_orders(config, store, stop=None, opener=None):
-    """Food and restaurant orders saved before BotTrack left them out (dinner from a delivery app): each order
-    whose store, items or subject sound like food has its emails opened again, and when one reads as a food order
-    (extract.food_order) and names none of your resale words, it leaves Orders. Training > Resale products lists
+    """Food, restaurant and grocery orders saved before BotTrack left them out: each order whose store, items or
+    subject sound like food has its emails opened again, and when they read as a food or grocery order
+    (extract.food_kind) and name none of your resale words, it leaves Orders. Training > Resale products lists
     them with Put back. Runs once, until it has been through every order. Returns how many were taken out."""
     from .inbox import open_email
-    if resale.state(store.db, "food_cleaned"):
+    if resale.state(store.db, FOOD_CLEANED):
         return 0
     stop, opener = stop or (lambda: False), opener or (lambda a, m: open_email(config, a, m))
     words = resale.words(store.db)
@@ -422,7 +422,7 @@ def clean_food_orders(config, store, stop=None, opener=None):
         ids = json.loads(o["message_ids"] or "[]")
         rows = {r["message_id"]: dict(r) for r in store.db.execute(
             "SELECT message_id, account FROM emails WHERE message_id IN (%s)" % ",".join("?" * len(ids)), ids)}
-        food, subject = False, ""
+        why, subject = None, ""
         for mid in ids:
             row = rows.get(mid)
             try:
@@ -430,21 +430,23 @@ def clean_food_orders(config, store, stop=None, opener=None):
             except Exception as e:
                 logger.warning("couldn't re-open an order email to check it's not a food order: %s", e)
                 email = None
-            if email is None:
-                food = False  # can't tell; leave it
+            kind = food_kind(email) if email is not None and not resale_hits(email, words) else None
+            if not kind:  # can't tell, or a real order: leave it
+                why = None
                 break
-            if resale_hits(email, words) or not food_order(email):
-                food = False
-                break
-            food, subject = True, subject or email.subject or ""
-        if food:
-            resale.take_out_ad(store.db, o, subject, why="food")
+            why, subject = why or kind, subject or email.subject or ""
+        if why:
+            resale.take_out_ad(store.db, o, subject, why=why)
             out += 1
     if not stopped:
-        resale.state(store.db, "food_cleaned", datetime.now(timezone.utc).isoformat())
+        resale.state(store.db, FOOD_CLEANED, datetime.now(timezone.utc).isoformat())
     if out:
-        logger.info("%d food or restaurant order(s) left Orders", out)
+        logger.info("%d food or grocery order(s) left Orders", out)
     return out
+
+
+# Raise the number when the check learns something new, so saved orders are gone through again (v2: groceries).
+FOOD_CLEANED = "food_cleaned_v2"
 
 
 def summary(counts):
