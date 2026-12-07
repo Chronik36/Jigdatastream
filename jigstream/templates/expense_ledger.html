@@ -26,7 +26,7 @@ td{vertical-align:middle}.m{font-size:12.5px}.sub{display:block;font-size:12.5px
 <p class="muted m">{% if first %}Your imported statements cover {{first}} to {{last}}. Receipts outside those dates aren't flagged as missing a charge.{% else %}No card or bank statements yet. <a href="/bank">Import one</a> to check every receipt against what was actually charged.{% endif %}</p>
 <table><thead><tr><th>Date</th><th>What</th><th>Receipt or order</th><th>Card charge</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>
 {% for r in rows %}{% set e = r.expense %}{% set t = r.charge %}
-<tr data-f="{{r.category or ('__order' if r.kind == 'order' else '__none')}}" data-m="{{(r.date or '')[:7]}}" data-a="{{r.amount or 0}}">
+<tr{% if e %} id="exp-{{e.id}}"{% endif %} data-f="{{r.category or ('__order' if r.kind == 'order' else '__none')}}" data-m="{{(r.date or '')[:7]}}" data-a="{{r.amount or 0}}">
 <td>{{r.date or "-"}}</td>
 <td><b>{{r.name or "-"}}</b><span class="sub">{% if r.category %}<span class="cdot" style="background:{{colors.get(r.category, '#8592bd')}}"></span>{{r.category|replace("_", " ")|capitalize}}{% if r.detail %} · {% endif %}{% endif %}{{r.detail or ""}}{% if e and subs.get(e.subscription_id) %} · <a href="/expenses/recurring" class="rtag">↻ {{subs[e.subscription_id].label}}</a>{% endif %}</span></td>
 <td class="m">{% if r.kind == "expense" %}<b>Receipt</b>{% if e.billing_period %} · {{e.billing_period|replace("_", " ")}}{% endif %}<span class="sub">{{r.inbox or ""}}</span>
@@ -77,5 +77,13 @@ function apply() {
   sum.textContent = n + ' rows · $' + total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 [q, f, mf].forEach(el => el.addEventListener(el === q ? 'input' : 'change', apply)); apply();
+// An expense picked in Search (?open=N): show its row and open it to edit.
+(function () {
+  const id = new URLSearchParams(location.search).get('open'), tr = id && document.getElementById('exp-' + id);
+  if (!tr) return;
+  tr.style.display = ''; tr.scrollIntoView({block: 'center'});
+  const b = Array.from(tr.querySelectorAll('button')).find(b => (b.getAttribute('onclick') || '').startsWith('openExpense'));
+  if (b) b.click();
+})();
 </script>
 {% endblock %}

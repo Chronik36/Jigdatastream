@@ -19,6 +19,7 @@ from .config import Config, format_accounts, save_env
 from .extract import STATUSES, carrier_for
 from .llm import from_config as llm_for, installed_models
 from . import mailserver, msauth
+from . import search
 from .mail import check_login, readable
 from .orderstore import Store
 from .sync import find_sales, quick_check as quick_check_inboxes, run_sync, summary
@@ -93,6 +94,7 @@ def create_app(db_path=None):
     app.register_blueprint(rafflewins.bp)
     app.register_blueprint(others.bp)
     app.register_blueprint(booktrain.bp)
+    app.register_blueprint(search.bp)
     downloads.init_app(app)
 
     @app.context_processor

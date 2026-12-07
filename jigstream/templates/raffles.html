@@ -184,6 +184,8 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
     });
   }
   document.querySelectorAll("[data-win]").forEach(function(el){ el.onclick = function(){ open(info[el.dataset.win]); }; });
+  var asked = new URLSearchParams(location.search).get("win");  // a win picked in Search opens straight away
+  if (asked && info[asked]) open(info[asked]);
   document.getElementById("rs-close").onclick = function(){ dlg.close(); };
   document.getElementById("rs-mine").onclick = function(){
     post("/raffles/" + cur.id + "/mine", {mine: cur.for_other ? "1" : "0"}).then(function(){ location.reload(); });
