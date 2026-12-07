@@ -11,7 +11,7 @@ from flask import Flask, Response, flash, jsonify, redirect, render_template, re
 from . import download_type
 from . import address as A
 from . import downloads
-from . import accountkeys, addresscheck, filevault, backup, bases, dropdays, devmail, jigexpr, ordersheet, peersync, pricecheck, proxylogin, proxysessions, storeaccounts, browsers, undo
+from . import accountkeys, addresscheck, filevault, backup, bases, dropdays, devmail, jigexpr, ordersheet, peersync, pricecheck, proxylogin, proxysessions, storeaccounts, browsers, undo, others
 from . import (analysis, bankpages, cardcheck, cardlocks, browsertrack, carriers, db, discord, drop, lookup, emailbook, engines, expensepages, export,
                inbox, keywords, logs, manual, mobile, overview, parsers, products, profilebook, profilematch, profiles, recurring,
                market, packs, proxies, proxyaccounts, rafflewins, review, sessionconvert, booktrain, stock, stuck, tasks, tracking, training, updater, wallet, webtrain)
@@ -88,6 +88,7 @@ def create_app(db_path=None):
     app.register_blueprint(packs.bp)
     app.register_blueprint(sessionconvert.bp)
     app.register_blueprint(rafflewins.bp)
+    app.register_blueprint(others.bp)
     app.register_blueprint(booktrain.bp)
     downloads.init_app(app)
 
@@ -400,13 +401,14 @@ def create_app(db_path=None):
     def orders():
         store = Store(con())
         profilematch.match_orders(store.db)
+        others.apply(store.db)
         config = Config.from_env()
         rows = store.orders()
         wrong = addresscheck.check(store.db, rows)
         # The page opens on one card per drop day; ?day= shows that day's orders, ?day=all every order.
         day = request.args.get("day", "")
         days = None
-        if not any(request.args.get(k) for k in ("day", "show", "q", "status", "base", "product", "profile")) and rows:
+        if not any(request.args.get(k) for k in ("day", "show", "q", "status", "base", "product", "profile", "who")) and rows:
             days = dropdays.by_day(rows, wrong)
         elif day and day != "all":
             rows = [o for o in rows if dropdays.day_of(o) == day]
@@ -415,11 +417,14 @@ def create_app(db_path=None):
         # The cards at the top open their orders: ?show=spent|not_spent|moving|delivered|wrong_address.
         show = request.args.get("show", "")
         from .orderstore import NOT_SPENT
-        keep = {"spent": lambda o: o["shipping_status"] not in NOT_SPENT,
-                "not_spent": lambda o: o["shipping_status"] in NOT_SPENT,
-                "moving": lambda o: o["shipping_status"] in ("shipped", "in_transit", "out_for_delivery"),
-                "delivered": lambda o: o["shipping_status"] == "delivered",
-                "wrong_address": lambda o: o["id"] in wrong}.get(show)
+        # Orders for someone else (others.py) aren't in your numbers, so the tiles open only yours; "others" opens theirs.
+        who = request.args.get("who", "")
+        keep = {"spent": lambda o: o["shipping_status"] not in NOT_SPENT and not o["for_other"],
+                "not_spent": lambda o: o["shipping_status"] in NOT_SPENT and not o["for_other"],
+                "moving": lambda o: o["shipping_status"] in ("shipped", "in_transit", "out_for_delivery") and not o["for_other"],
+                "delivered": lambda o: o["shipping_status"] == "delivered" and not o["for_other"],
+                "wrong_address": lambda o: o["id"] in wrong,
+                "others": lambda o: o["for_other"] and (not who or o["for_other"] == who)}.get(show)
         if keep:
             rows = [o for o in rows if keep(o)]
         # Filters by base address and product (status, profile and search are there too), all on this page.
@@ -436,7 +441,7 @@ def create_app(db_path=None):
         for b in base_of.values():
             base_counts[b] = base_counts.get(b, 0) + 1
         return render_template("orders.html", rows=[] if days else rows, stats=stats, sync=sync_state,
-                               show=show if keep else "", days=days, day=day, day_label=dropdays.label(day),
+                               show=show if keep else "", who=who if show == "others" else "", days=days, day=day, day_label=dropdays.label(day),
                                day_groups=dropdays.GROUPS, wrong=wrong,
                                bases=res.bases, base_of=base_of, base_counts=base_counts,
                                products=sorted(products.items(), key=lambda p: (-p[1], p[0].lower()))[:300],
@@ -444,7 +449,7 @@ def create_app(db_path=None):
                                profile_counts=_profile_counts(rows),
                                accounts=store.accounts(), configured=bool(config.accounts),
                                training=config.training_mode, labels=store.labels(),
-                               mk=mk, worth=market.orders_value(rows, mk),
+                               mk=mk, worth=market.orders_value(others.mine(rows), mk),
                                label_choices=STATUS_CHOICES, status_counts=status_counts(stats["by_status"]))
 
     def _profile_counts(rows):

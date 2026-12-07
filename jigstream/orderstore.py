@@ -73,7 +73,9 @@ MIGRATIONS = [("tracked_orders", "status_manual", "INTEGER DEFAULT 0"),
               # 1 = you said the address it shipped to is fine (addresscheck.py)
               ("tracked_orders", "address_ok", "INTEGER DEFAULT 0"),
               # why it was marked cancelled: JSON list of "cancel email", "<bot> decline", "card refund" (cancels.py)
-              ("tracked_orders", "cancel_why", "TEXT")]
+              ("tracked_orders", "cancel_why", "TEXT"),
+              # checked out for someone else (others.py): who it's for, empty = yours; manual = picked on the sheet
+              ("tracked_orders", "for_other", "TEXT"), ("tracked_orders", "for_other_manual", "INTEGER DEFAULT 0")]
 
 LABEL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS labels (
@@ -701,8 +703,11 @@ class Store:
         return [dict(r) for r in self.db.execute("SELECT * FROM expenses ORDER BY date DESC")]
 
     def stats(self, orders=None, expenses=None):
-        """Totals for the stat tiles. Pass rows a page already loaded to skip reading them again."""
+        """Totals for the stat tiles. Pass rows a page already loaded to skip reading them again. Orders checked
+        out for someone else (others.py) are left out of every number and counted on their own."""
         orders = self.orders() if orders is None else orders
+        others = [o for o in orders if o.get("for_other")]
+        orders = [o for o in orders if not o.get("for_other")]
         by_status = {s: 0 for s in STATUSES}
         for o in orders:
             st = o["shipping_status"] or "unknown"
@@ -719,6 +724,8 @@ class Store:
             by_month[month] = by_month.get(month, 0) + amount
         return {
             "order_count": len(orders),
+            "others": len(others),
+            "others_total": sum(o["total"] or 0 for o in others if o["shipping_status"] not in NOT_SPENT),
             # Spend counts only orders that stuck: a cancelled, refunded or returned order cost nothing.
             "order_total": sum(o["total"] or 0 for o in orders if o["shipping_status"] not in NOT_SPENT),
             "not_spent": sum(by_status.get(s, 0) for s in NOT_SPENT),

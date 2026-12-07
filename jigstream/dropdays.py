@@ -33,7 +33,7 @@ def by_day(orders, flagged=()):
                                         **{k: 0 for k, _, _ in GROUPS}})
         d["orders"] += 1
         status = o.get("shipping_status")
-        if status not in NOT_SPENT:
+        if status not in NOT_SPENT and not o.get("for_other"):  # someone else's checkout isn't your spend
             d["spend"] += o.get("total") or 0
         for key, _, statuses in GROUPS:
             if status in statuses:

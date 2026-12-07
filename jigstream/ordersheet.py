@@ -235,7 +235,12 @@ def sheet(order_id):
                            date=nice(o["order_date"]), eta=nice(o["estimated_delivery"]),
                            title=first.get("name") or o.get("retailer") or "Order",
                            image=first.get("image") or picture(first.get("name"), con=store.db),
-                           market=_market(store.db, o), choices=STATUS_CHOICES)
+                           market=_market(store.db, o), choices=STATUS_CHOICES, people=_people(store.db))
+
+
+def _people(con):
+    from . import others
+    return [p[0] for p in others.people(con)]
 
 
 def _market(con, o):

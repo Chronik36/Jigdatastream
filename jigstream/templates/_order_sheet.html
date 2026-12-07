@@ -23,6 +23,7 @@
   <div class="os-hi">
     <span class="os-store">{{(o.retailer or "Store")|upper}}</span>
     <div class="os-title">{{title}}{% if o["items"]|length > 1 %} <span class="muted">+{{o["items"]|length - 1}} more</span>{% endif %}</div>
+    {% if o.for_other %}<button type="button" class="os-for" data-os-toggle="os-forother" title="Checked out for someone else: left out of your spend, counts and market value. Tap to change">For {{o.for_other}}</button>{% endif %}
     <div class="os-line"><span class="pill s-{{status}}" data-edit-status="{{o.id}}" data-status="{{status}}">{{status|status_label}}</span><b class="os-total" data-edit-price="{{o.id}}" data-value="{{o.total if o.total is not none else ''}}">{{o.total|money(o.currency)}}</b></div>
     {% if market and market.value is not none %}<a class="os-mval" href="#os-market" title="Market value of this order's items now, and what you'd make over what you paid">Worth {{market.value|money}}{% if market.profit is not none %} · <b class="{{'pos' if market.profit >= 0 else 'neg'}}">{{"+" if market.profit >= 0}}{{market.profit|money}}</b>{% endif %}</a>{% endif %}
   </div>
@@ -38,6 +39,7 @@
   <button type="button" class="os-a c-green" data-os-toggle="os-sale" title="These emails are a sale you made (eBay, Vinted, Mercari...), not something you bought">{{ os_icon("tag") }}It's a sale</button>
   <form method="post" action="{{url_for('ordersheet.is_ad', order_id=o.id)}}" class="os-del os-ad" data-confirm="This is an ad or newsletter, not something you bought? It leaves Orders and the AI learns what these look like. Undo brings it back.">
     <button class="os-a c-orange" title="A store's ad or newsletter listing products and prices, not a purchase">{{ os_icon("tag") }}It's an ad</button></form>
+  <button type="button" class="os-a c-sky" data-os-toggle="os-forother" title="You checked this out for someone else: leave it out of your numbers">{{ os_icon("tag") }}{{ "For " ~ o.for_other if o.for_other else "For someone else" }}</button>
   <button type="button" class="os-a c-orange" data-os-toggle="os-status">{{ os_icon("pen") }}Status</button>
   <form method="post" action="{{url_for('ordersheet.delete', order_id=o.id)}}" class="os-del" data-confirm="Delete this order from BotTrack? Undo brings it back.">
     <button class="os-a c-red">{{ os_icon("trash") }}Delete</button></form>
@@ -85,13 +87,28 @@
   <button>Save as a sale</button>
   <p class="muted small wide">Type any two of sold for, fee % and payout; the rest fills in. The AI re-reads these emails as a sale and learns from it.</p>
   <datalist id="os-plist">{% for pl in sale_platforms %}<option value="{{pl}}">{% endfor %}</datalist></form>
+<form id="os-forother" class="os-pop os-editf" method="post" action="/orders/{{o.id}}/for-other" hidden>
+  <input type="hidden" name="back" value="1">
+  {% if o.for_other %}<p class="small wide">For <b>{{o.for_other}}</b>{{ " (set by hand)" if o.for_other_manual else " (from your someone-else list)" }}. It's left out of your spend, order counts and market value.</p>
+  <div class="wide os-forbtns"><button name="scope" value="mine" class="ghost">It's mine</button>{% if o.for_other_manual %}<button name="scope" value="auto" class="ghost" title="Go by the account emails and profiles on your someone-else list">Automatic</button>{% endif %}</div>
+  <p class="muted small wide">Or change who it's for:</p>{% else %}<p class="muted small wide">Checked this out for a friend or a customer? It stays on Orders with a tag, but leaves your spend, order counts, drop-day totals, Profit goal and market value. Undo brings it back.</p>{% endif %}
+  <label class="wide">Who for<input name="who" value="{{o.for_other or ''}}" list="os-people" maxlength="60" placeholder="Their name (optional)"></label>
+  <datalist id="os-people">{% for p in people %}<option value="{{p}}">{% endfor %}</datalist>
+  <fieldset class="wide os-scope"><label><input type="radio" name="scope" value="order" checked> Just this order</label>
+  {% if o.recipient_email or o.account %}<label><input type="radio" name="scope" value="email"> Every order to <span data-private>{{o.recipient_email or o.account}}</span></label>{% endif %}
+  {% if o.profile_name %}<label><input type="radio" name="scope" value="profile"> Every order on profile {{o.profile_name}}</label>{% endif %}</fieldset>
+  <button>Save</button>
+  <p class="muted small wide"><a href="/others">Your someone-else list ›</a></p></form>
 <form id="os-status" class="os-pop" method="post" action="/orders/{{o.id}}/label" hidden>
   <input type="hidden" name="back" value="1">
   <select name="status" required><option value="">Pick the right status…</option>{% for c in choices %}{% if c == "not_an_order" %}<option disabled>──────────</option>{% endif %}<option value="{{c}}" {{"disabled" if c == status}}>{{c|status_label}}</option>{% endfor %}</select>
   <button>Save status</button>
   <p class="muted small">The AI also re-reads this order's emails and learns from the fix.</p></form>
 
-<style>.os-wrong{margin:12px 0;padding:10px 12px;border-radius:12px;border:1px solid var(--orange);display:flex;flex-direction:column;gap:6px;font-size:13px;overflow-wrap:anywhere}
+<style>.os-for{display:inline-block;margin:4px 0;padding:2px 10px;font-size:12px;font-weight:600;border-radius:999px;border:1px solid var(--line-2);background:none;color:var(--muted);min-height:0}
+.os-scope{border:0;padding:0;margin:0;display:grid;gap:6px}.os-scope label{display:flex;gap:8px;align-items:center;font-weight:400}.os-scope input{width:auto;margin:0}
+.os-forbtns{display:flex;gap:8px;flex-wrap:wrap}
+.os-wrong{margin:12px 0;padding:10px 12px;border-radius:12px;border:1px solid var(--orange);display:flex;flex-direction:column;gap:6px;font-size:13px;overflow-wrap:anywhere}
 .os-wrong b{color:var(--orange)}.os-wrong button{padding:4px 12px;font-size:12px}
 .os-mails{list-style:none;padding:0;margin:0 0 8px;display:flex;flex-direction:column;gap:10px}
 .os-mails li{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
