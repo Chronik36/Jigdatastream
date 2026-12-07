@@ -173,9 +173,11 @@ def create_app(db_path=None):
                         logger.exception("checking cancel emails failed")
                     try:
                         from . import resale
-                        from .sync import clean_ad_orders, find_resale
+                        from .sync import clean_ad_orders, clean_food_orders, find_resale
                         progress("Taking ads out of Orders...")
                         clean_ad_orders(config, Store(con()), stop=sync_state["stop"].is_set)
+                        progress("Taking food orders out of Orders...")
+                        clean_food_orders(config, Store(con()), stop=sync_state["stop"].is_set)
                         if resale.needs_recheck(con()) and not sync_state["stop"].is_set():
                             progress("Re-checking old receipts for resale items...")
                             find_resale(config, Store(con()), stop=sync_state["stop"].is_set, progress=progress)
@@ -953,6 +955,11 @@ def create_app(db_path=None):
                     drop_suggested_items(con())
                 except Exception:
                     logger.exception("tidying after the quick check failed")
+            try:  # once: food orders saved before they were left out (runs here too, so no full sync is needed)
+                from .sync import clean_food_orders
+                clean_food_orders(config, Store(con()), stop=lambda: sync_state["running"])
+            except Exception:
+                logger.exception("taking food orders out failed")
             return counts
         except Exception:
             logger.exception("quick check failed")

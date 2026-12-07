@@ -36,8 +36,15 @@ CREATE TABLE IF NOT EXISTS ad_checked (order_id INTEGER PRIMARY KEY);
 """
 
 
+def _setup(c):
+    c.executescript(SCHEMA)
+    if "why" not in {r[1] for r in c.execute("PRAGMA table_info(ad_orders)")}:
+        c.execute("ALTER TABLE ad_orders ADD COLUMN why TEXT")  # NULL: an ad; 'food': a food or restaurant order
+    c.commit()
+
+
 def ensure(con):
-    return db.setup_once(con, "resale", lambda c: (c.executescript(SCHEMA), c.commit()))
+    return db.setup_once(con, "resale", _setup)
 
 
 def fold(text):
@@ -201,18 +208,45 @@ def ad_candidates(con, limit=300):
         " AND id NOT IN (SELECT order_id FROM ad_checked) ORDER BY id DESC LIMIT ?", (limit,))]
 
 
-def take_out_ad(con, order, subject=""):
-    """Take an order out because its emails are ads. Its emails count as "not relevant"; Put back undoes it."""
+FOOD_HINT = re.compile(
+    r"(restaurant|takeout|take-out|carry-?out|dine-?in|meal|food|dinner|lunch|breakfast|pizza|burger|fries|wings|taco|"
+    r"burrito|sandwich|sushi|ramen|noodle|pasta|salad|nugget|chicken|quesadilla|nacho|curry|dumpling|bagel|donut|"
+    r"smoothie|milkshake|latte|lemonade|appetizer|entr[eé]e|dasher|courier|eats|delivery from)", re.I)
+
+
+def food_candidates(con, limit=5000):
+    """Orders that could be dinner rather than retail: read from email only (never typed or edited), no carrier
+    tracking, and the store, items or email subject sound like food. Each one's email is checked before it leaves."""
+    ensure(con)
+    have = {r[1] for r in con.execute("PRAGMA table_info(tracked_orders)")}
+    edited = " AND COALESCE(total_manual, 0) = 0" if "total_manual" in have else ""
+    out = []
+    for r in con.execute(
+            "SELECT * FROM tracked_orders WHERE COALESCE(status_manual, 0) = 0" + edited +
+            " AND COALESCE(tracking_number, '') = '' AND COALESCE(message_ids, '[]') != '[]'"
+            " AND message_ids NOT LIKE '%manual:%' ORDER BY id DESC LIMIT ?", (limit,)):
+        o = dict(r)
+        ids = json.loads(o["message_ids"] or "[]")
+        subjects = [s[0] or "" for s in con.execute(
+            "SELECT subject FROM emails WHERE message_id IN (%s)" % ",".join("?" * len(ids)), ids)]
+        if FOOD_HINT.search(" ".join([o.get("retailer") or "", o.get("items") or "", *subjects])):
+            out.append(o)
+    return out
+
+
+def take_out_ad(con, order, subject="", why=None):
+    """Take an order out because its emails are ads (why='food': a food or restaurant order). Its emails count as
+    "not relevant"; Put back undoes it."""
     ensure(con)
     ids = json.loads(order.get("message_ids") or "[]")
-    con.execute("INSERT OR REPLACE INTO ad_orders VALUES (?, ?, ?, ?)",
-                (order["id"], json.dumps(order, default=str), subject, datetime.now(timezone.utc).isoformat()))
+    con.execute("INSERT OR REPLACE INTO ad_orders (order_id, row, subject, removed_at, why) VALUES (?, ?, ?, ?, ?)",
+                (order["id"], json.dumps(order, default=str), subject, datetime.now(timezone.utc).isoformat(), why))
     con.executemany("UPDATE emails SET kind = 'other' WHERE message_id = ?", [(i,) for i in ids])
     con.execute("DELETE FROM tracked_orders WHERE id = ?", (order["id"],))
     con.execute("INSERT OR IGNORE INTO ad_checked VALUES (?)", (order["id"],))
     con.commit()
-    logger.info("order %s (%s, %s) taken out: its emails are ads (%s)", order["id"], order.get("retailer"),
-                order.get("total"), subject[:80])
+    logger.info("order %s taken out: its emails are %s", order["id"],
+                "a food or restaurant order" if why == "food" else "ads")
 
 
 def mark_ad_checked(con, order_id):
@@ -228,6 +262,7 @@ def ad_orders(con):
         o = json.loads(r["row"])
         out.append({"id": r["order_id"], "retailer": o.get("retailer"), "total": o.get("total"),
                     "currency": o.get("currency"), "subject": r["subject"], "removed_at": r["removed_at"],
+                    "why": r["why"],
                     "items": [i.get("name") for i in json.loads(o.get("items") or "[]") if isinstance(i, dict)]})
     return out
 
