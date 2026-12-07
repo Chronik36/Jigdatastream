@@ -369,3 +369,31 @@ def test_win_checks_join_target_emails_wins(tmp_path, monkeypatch):
     assert other["product"] == "Pokémon Trading Card Game: Made Up Heavy Hitters Premium Collection"
     assert other["tcin"] == "12345678" and other["deadline"] == ws["fake.alias07@icloud.com"]["deadline"]  # same drawing
     assert len({h for h in rafflewins.products(list(ws.values())).values()}) == 1  # one card
+
+
+def test_scan_inbox_closes_the_connection(monkeypatch):
+    """Scan used to crash with "_close() missing 1 required positional argument: 'b'" because the
+    date helper shadowed mail._close. A fake inbox with one made-up win must scan and log out."""
+    raw = win_email()
+
+    class FakeImap:
+        logged_out = False
+
+        def select(self, folder, readonly=True):
+            return ("OK", [b"1"])
+
+        def uid(self, cmd, *args):
+            if cmd == "SEARCH":
+                return ("OK", [b"1"])
+            return ("OK", [(b"1 (BODY[] {%d}" % len(raw), raw), b")"])
+
+        def logout(self):
+            FakeImap.logged_out = True
+
+    imap = FakeImap()
+    monkeypatch.setattr(rafflewins, "connect", lambda *a, **k: imap)
+    monkeypatch.setattr(rafflewins, "folders", lambda i, c: [("[Gmail]/All Mail", "all")])
+    monkeypatch.setattr(rafflewins, "is_gmail", lambda i: True)
+    wins = rafflewins.scan_inbox({}, "fake.person@example.com", "not-a-password")
+    assert len(wins) == 1
+    assert FakeImap.logged_out

@@ -550,7 +550,7 @@ def save_webhook_win(con, rec):
         return 0
     key = product_key(w["product"])
     for r in con.execute("SELECT product, received FROM raffle_wins WHERE lower(account) = ?", (w["account"],)).fetchall():
-        if _same_product(key, product_key(r["product"])) and _close(w["received"], r["received"]):
+        if _same_product(key, product_key(r["product"])) and _near(w["received"], r["received"]):
             return 0
     new = save(con, [w])
     fold_win_checks(con)
@@ -569,7 +569,7 @@ def _when(iso):
         return None
 
 
-def _close(a, b, days=3):
+def _near(a, b, days=3):
     """Two wins from the same drawing: told within a few days of each other (or a date is missing)."""
     ta, tb = _when(a), _when(b)
     return not (ta and tb) or abs((ta - tb).total_seconds()) <= days * 86400
@@ -590,7 +590,7 @@ def fold_win_checks(con):
     for w in checks:
         key = product_key(w["product"])
         twin = next((m for m in mails if m["account"].lower() == w["account"].lower() and _same_product(key, m["key"])
-                     and _close(w["received"], m["received"])), None)
+                     and _near(w["received"], m["received"])), None)
         if twin:
             if w["bought"] and not twin["bought"]:
                 con.execute("UPDATE raffle_wins SET bought=1, bought_at=? WHERE id=?", (w["bought_at"], twin["id"]))
@@ -602,7 +602,7 @@ def fold_win_checks(con):
             continue
         near = [(abs((_when(m["received"]) - won).total_seconds()), m) for m in mails
                 if m["deadline"] and _when(m["received"]) and _same_product(key, m["key"])
-                and _close(w["received"], m["received"]) and (_when(m["deadline"]) or won) >= won]
+                and _near(w["received"], m["received"]) and (_when(m["deadline"]) or won) >= won]
         if near:
             m = min(near, key=lambda x: x[0])[1]
             con.execute("UPDATE raffle_wins SET deadline=?, deadline_text=? WHERE id=?", (m["deadline"], m["deadline_text"], w["id"]))
