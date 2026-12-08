@@ -120,6 +120,7 @@ document.addEventListener('click', async e => {
   } catch (err) { box.textContent = err.message; }
 });
 const q = document.getElementById('q');
-if (q) q.addEventListener('input', () => document.querySelectorAll('tbody tr[data-q]').forEach(tr => tr.style.display = tr.dataset.q.includes(q.value.toLowerCase()) ? '' : 'none'));
+const qApply = () => document.querySelectorAll('tbody tr[data-q]').forEach(tr => tr.style.display = tr.dataset.q.includes(q.value.toLowerCase()) ? '' : 'none');
+if (q) { q.addEventListener('input', qApply); q.value = new URLSearchParams(location.search).get('q') || ''; if (q.value) qApply(); }  // from Search
 </script>
 {% endblock %}

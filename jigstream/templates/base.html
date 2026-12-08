@@ -288,6 +288,7 @@ body .fl{color:#7884b3}
   <button class="menu" type="button" onclick="document.documentElement.classList.toggle('open')" aria-label="Menu">{{ icon("menu") }}</button>
   <div class="crumb">{% if ns.page %}{{ icon(ns.icon) }}<span>{{ns.sec}}</span><span>/</span><b>{{ns.page}}</b>{% else %}<b>BotTrack</b>{% endif %}</div>
   <span class="grow"></span>
+  <button type="button" class="ghost srch" data-open-search title="Search everything  (⌘K)" aria-label="Search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="lbl">Search</span><kbd>⌘K</kbd></button>
   {% if undo_state %}<div class="undo">
     <form method="post" action="/undo" id="undoform"><button type="submit" class="ghost" {{"disabled" if not undo_state.undo}} title="{{ ('Undo: ' ~ undo_state.undo ~ '  (⌘Z)') if undo_state.undo else 'Nothing to undo' }}" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span class="lbl">Undo</span>{% if undo_state.undo_count %}<small>{{undo_state.undo_count}}</small>{% endif %}</button></form>
     {% if undo_state.redo %}<form method="post" action="/redo" id="redoform"><button type="submit" class="ghost" title="Redo: {{undo_state.redo}}  (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg><span class="lbl">Redo</span><small>{{undo_state.redo_count}}</small></button></form>{% endif %}
@@ -352,6 +353,7 @@ function mini() {
 {% include "_confirm.html" %}
 {% include "_copy.html" %}
 {% include "_order_sheet_js.html" %}
+{% include "_search.html" %}
 {% include "_theme.html" %}
 {% include "_quickedit.html" %}
 {% if whats_new %}{% include "_whats_new.html" %}{% endif %}
