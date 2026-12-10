@@ -14,7 +14,7 @@ from . import downloads
 from . import accountkeys, addresscheck, filevault, backup, bases, dropdays, devmail, jigexpr, ordersheet, peersync, pricecheck, proxylogin, proxysessions, storeaccounts, browsers, undo, others
 from . import (analysis, bankpages, cardcheck, cardlocks, browsertrack, carriers, db, discord, drop, lookup, emailbook, engines, expensepages, export,
                inbox, keywords, logs, manual, mobile, overview, parsers, products, profilebook, profilematch, profiles, recurring,
-               market, packs, proxies, proxyaccounts, rafflewins, review, sessionconvert, booktrain, stock, stuck, tasks, tracking, training, updater, wallet, webtrain)
+               market, packs, proxies, proxyaccounts, rafflewins, otherwins, review, sessionconvert, booktrain, stock, stuck, tasks, tracking, training, updater, wallet, webtrain)
 from .config import Config, format_accounts, save_env
 from .extract import STATUSES, carrier_for
 from .llm import from_config as llm_for, installed_models
@@ -92,6 +92,7 @@ def create_app(db_path=None):
     app.register_blueprint(packs.bp)
     app.register_blueprint(sessionconvert.bp)
     app.register_blueprint(rafflewins.bp)
+    app.register_blueprint(otherwins.bp)
     app.register_blueprint(others.bp)
     app.register_blueprint(booktrain.bp)
     app.register_blueprint(search.bp)

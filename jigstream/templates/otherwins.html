@@ -1,0 +1,194 @@
+{% extends "base.html" %}{% block body %}
+<style>
+.rh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}.rh h2{margin:0;flex:1 1 auto}.rh form{margin:0}
+.rh button,.rh .button{padding:6px 12px;font-size:13px}
+.rf{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.rf a{padding:4px 12px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted);font-size:13px}
+.rf a b{color:var(--text,inherit);margin-left:4px}.rf a.on{color:var(--accent);background:var(--accent-soft);border-color:transparent}
+.rnote{font-size:12px;margin:0 0 10px}
+.ost{display:flex;align-items:center;gap:8px;margin:16px 0 6px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.ost button{background:none;border:0;padding:0;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;text-align:left}
+.ost button:hover{color:var(--accent)}.ost small{font-weight:400;text-transform:none;letter-spacing:0}
+.rl{display:grid;gap:6px}
+.rc,.rp>summary{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px;
+  border:1px solid var(--line);border-radius:10px;background:var(--panel,transparent);cursor:pointer;font-size:13px;text-align:left;width:100%;color:inherit}
+.rc:hover,.rp>summary:hover{border-color:var(--line-2)}
+.rp>summary{list-style:none}.rp>summary::-webkit-details-marker{display:none}
+.rp[open]>summary{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.rp .in{border:1px solid var(--line);border-top:0;border-radius:0 0 10px 10px;padding:6px;display:grid;gap:4px}
+.rp .in .rc{border-color:transparent;padding:7px 8px}.rp .in .rc:hover{border-color:var(--line)}
+.t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.rp>summary .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.3}
+.d{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.d.timer{font-weight:700;color:var(--accent)}.d.soon{color:var(--orange,#f59e0b)}.d.urgent{color:var(--red,#ef4444)}
+.s{font-size:11px;padding:2px 9px;border-radius:999px;white-space:nowrap;border:1px solid currentColor}
+.s.tobuy,.s.due,.s.open{color:var(--orange,#f59e0b)}.s.bought{color:var(--green)}.s.missed{color:var(--muted)}.s.check{color:var(--accent)}
+.rc.bought .t,.rc.missed .t{opacity:.7}
+dialog.rs{width:min(520px,94vw);padding:0}.rs .hd{padding:16px 18px 10px;border-bottom:1px solid var(--line)}
+.rs .hd h3{margin:0 0 6px;font-size:16px;font-weight:600;color:var(--text);text-transform:none;letter-spacing:-.01em;display:block}.rs .bd{padding:12px 18px;display:grid;gap:8px;font-size:13px}
+.rs dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:0}.rs dt{color:var(--muted)}.rs dd{margin:0;word-break:break-word}
+.rs .ft{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:10px 18px 16px}
+.rs details{border-top:1px solid var(--line);padding-top:8px}.rs summary{cursor:pointer;color:var(--muted)}
+.rs label{display:grid;gap:4px;margin:8px 0;font-weight:600}.rs input[type=text]{margin:0;width:100%}
+.rs pre{white-space:pre-wrap;word-break:break-word;font:12px/1.45 inherit;color:var(--muted);margin:6px 0 0}
+.rmore{position:relative}.rmore>div{display:none;position:absolute;right:0;top:110%;z-index:5;min-width:210px;padding:6px;border:1px solid var(--line-2);border-radius:10px;background:var(--panel,#111)}
+.rmore.open>div{display:grid;gap:4px}.rmore>div a,.rmore>div button{text-align:left;font-size:13px;padding:6px 10px;background:none;border:0;color:inherit}
+.rmore form{margin:0}
+</style>
+
+<div class="rh"><h2>Other raffle wins</h2>
+  <form method="post" action="/raffle-wins/scan"><button {{'disabled' if state.running or not inboxes}}>{{ 'Scanning…' if state.running else 'Scan' }}</button></form>
+  <div class="rmore" id="rmenu"><button type="button" class="ghost" title="More">⋯</button><div>
+    <form method="post" action="/raffle-wins/scan"><input type="hidden" name="days" value="0"><button {{'disabled' if state.running or not inboxes}}>Scan the whole mailbox</button></form>
+    <a href="/raffles">Target drawing wins</a></div></div>
+</div>
+<p class="muted intro">Wins from any store's raffle, lottery or “chance to buy” drawing (Premium Bandai and the like), grouped by store, then by the product won.
+Scan reads All Mail and Spam of your inboxes for the usual win wording (the last year; ⋯ for the whole mailbox). Forwards from other accounts count once per account.
+Rules decide first; unclear ones go to the local AI, or wait under To check. Anything you fix teaches the next scan. Target's drawings stay on <a href="/raffles">Raffle wins</a>.</p>
+
+<div class="rf">
+<a class="{{'on' if show == 'tobuy'}}" href="/raffle-wins?show=tobuy">To buy<b>{{counts.tobuy}}</b></a>
+{% if counts.check %}<a class="{{'on' if show == 'check'}}" href="/raffle-wins?show=check" title="Not sure these are wins: tap one to say">To check<b>{{counts.check}}</b></a>{% endif %}
+<a class="{{'on' if show == 'bought'}}" href="/raffle-wins?show=bought">Bought<b>{{counts.bought}}</b></a>
+<a class="{{'on' if show == 'missed'}}" href="/raffle-wins?show=missed">Missed<b>{{counts.missed}}</b></a>
+<a class="{{'on' if show == 'all'}}" href="/raffle-wins">All<b>{{total}}</b></a>
+</div>
+{% if not inboxes %}<p class="bad rnote">Add an inbox in <a href="/setup">Setup</a> first.</p>{% endif %}
+{% if state.running %}<p id="rw-run" class="muted rnote">Reading {{state.inbox or "your inboxes"}}…</p>{% elif state.done %}<p class="muted rnote">{{state.done}}</p>{% endif %}
+{% for p in state.problems %}<p class="bad rnote">{{p}}</p>{% endfor %}
+{% if not groups %}<p class="muted">{{ 'No wins yet. Press Scan to read your inboxes.' if not total else 'Nothing here.' }}</p>{% endif %}
+
+{% macro when(w) -%}
+  {%- if w.status == 'due' and w.deadline %}<span class="d timer" data-public data-left="{{w.deadline}}"></span>
+  {%- elif w.status == 'missed' %}<span class="d" data-public>Ended {{ w.deadline[5:10]|replace('-', '/') if w.deadline else '' }}</span>
+  {%- else %}<span class="d" data-public>Won {{ w.received[5:10]|replace('-', '/') if w.received else '' }}</span>{% endif %}
+{%- endmacro %}
+{% set words = {'due': 'To buy', 'open': 'To buy', 'bought': 'Bought', 'missed': 'Missed', 'check': 'To check'} %}
+
+{% for store, prods in groups %}
+<div class="ost"><button type="button" data-store="{{store}}" data-public title="Rename this store">{{store}}</button>
+  <small data-public>{{ prods|sum(attribute='1', start=[])|length }} win{{ 's' if (prods|sum(attribute='1', start=[])|length) != 1 }}</small></div>
+<div class="rl">{% for head, ws in prods %}{% set st, soon, sw = summary(ws) %}
+<details class="rp">
+  <summary><span class="t" data-public title="{{head}}">{{head}}</span>
+    {% if soon %}<span class="d timer" data-public data-left="{{soon}}"></span>{% else %}<span class="d" data-public>{{ws|length}} win{{'s' if ws|length != 1}}</span>{% endif %}
+    <span class="s {{st}}">{{sw}}</span></summary>
+  <div class="in">{% for w in ws %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">
+    <span class="t">{{w.account or "(no address)"}}</span>{{ when(w) }}<span class="s {{w.status}}">{{ words[w.status] }}</span></button>{% endfor %}</div>
+</details>{% endfor %}</div>
+{% endfor %}
+
+<dialog class="rs" id="rs">
+  <div class="hd"><h3 id="rs-product" data-public></h3><span id="rs-status"></span> <span class="d" id="rs-left" data-public></span></div>
+  <div class="bd">
+    <dl>
+      <dt>Store</dt><dd id="rs-store" data-public></dd>
+      <dt>Account</dt><dd id="rs-account"></dd>
+      <dt>Won</dt><dd id="rs-won" data-public></dd>
+      <dt>Deadline</dt><dd id="rs-deadline" data-public></dd>
+      <dt>Order</dt><dd id="rs-order" data-public></dd>
+      <dt>Why</dt><dd id="rs-why" data-public></dd>
+    </dl>
+    <details><summary>The email</summary><dl><dt>From</dt><dd id="rs-from"></dd><dt>Subject</dt><dd id="rs-subject"></dd><dt>Inbox</dt><dd id="rs-inbox"></dd></dl><pre id="rs-snippet"></pre></details>
+    <details id="rs-fix"><summary>Fix store, product or deadline</summary>
+      <label>Store (used for every email from this sender)<input type="text" id="rs-store-in"></label>
+      <label>Product<input type="text" id="rs-product-in"></label>
+      <label>Deadline (e.g. Dec 13 2026 11:59pm ET)<input type="text" id="rs-deadline-in"></label>
+    </details>
+  </div>
+  <div class="ft">
+    <button type="button" class="ghost" id="rs-notwin">Not a win</button>
+    <button type="button" class="ghost" id="rs-win">It's a win</button>
+    <button type="button" class="ghost" id="rs-bought"></button>
+    <button type="button" class="ghost" id="rs-close">Close</button>
+    <button type="button" id="rs-save" style="display:none">Save</button>
+  </div>
+</dialog>
+<script type="application/json" id="rw-info">{{ info|tojson }}</script>
+
+<script>
+(function(){
+  var info = JSON.parse(document.getElementById("rw-info").textContent);
+  function left(iso){
+    var s = Math.floor((new Date(iso) - Date.now()) / 1000);
+    if (s <= 0) return ["Time's up", "d"];
+    var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    var p = function(n){ return (n < 10 ? "0" : "") + n; };
+    return [(d ? d + "d " : "") + p(h) + ":" + p(m) + ":" + p(x) + " left", "d timer" + (s < 3 * 3600 ? " urgent" : s < 12 * 3600 ? " soon" : "")];
+  }
+  function tick(){ document.querySelectorAll("[data-left]").forEach(function(el){ var v = left(el.dataset.left); el.textContent = v[0]; el.className = v[1]; }); }
+  tick(); setInterval(tick, 1000);
+  function post(url, data){
+    var f = new FormData(); Object.keys(data).forEach(function(k){ f.append(k, data[k]); });
+    return fetch(url, {method: "POST", body: f, headers: {"X-Requested-With": "fetch"}});
+  }
+  function day(iso){ return iso ? new Date(iso).toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}) : ""; }
+  var words = {due: "To buy", open: "To buy", bought: "Bought", missed: "Missed", check: "To check"};
+  var dlg = document.getElementById("rs"), cur = null;
+  function set(id, text){ document.getElementById(id).textContent = text || "—"; }
+  function open(w){
+    cur = w;
+    set("rs-product", w.product || "Unknown product");
+    var st = document.getElementById("rs-status"); st.className = "s " + w.status; st.textContent = words[w.status];
+    var l = document.getElementById("rs-left");
+    if (w.status === "due" && w.deadline) { l.dataset.left = w.deadline; } else { delete l.dataset.left; l.textContent = ""; }
+    tick();
+    set("rs-store", w.store); set("rs-account", w.account); set("rs-won", day(w.received));
+    set("rs-deadline", w.deadline_text || (w.deadline ? day(w.deadline) : "Not in the email"));
+    set("rs-order", w.order_id ? "Order " + (w.order_number || "found") + (w.order_status ? " · " + w.order_status.replace(/_/g, " ") : "") : "No order yet");
+    set("rs-why", w.why); set("rs-from", w.sender + (w.domain ? " (" + w.domain + ")" : "")); set("rs-subject", w.subject); set("rs-inbox", w.inbox);
+    document.getElementById("rs-snippet").textContent = w.snippet || "";
+    document.getElementById("rs-store-in").value = w.store || "";
+    document.getElementById("rs-product-in").value = w.product || "";
+    document.getElementById("rs-deadline-in").value = w.deadline_text || "";
+    document.getElementById("rs-fix").open = !w.product;
+    document.getElementById("rs-win").style.display = w.verdict === "check" ? "" : "none";
+    var b = document.getElementById("rs-bought"), auto = w.status === "bought" && !w.bought;
+    b.style.display = w.verdict === "check" ? "none" : "";
+    b.textContent = auto ? "Bought (from its order)" : w.bought ? "Mark not bought" : "Mark bought"; b.disabled = auto;
+    document.getElementById("rs-save").style.display = "none";
+    dlg.showModal();
+  }
+  document.querySelectorAll("[data-win]").forEach(function(el){ el.onclick = function(){ open(info[el.dataset.win]); }; });
+  var asked = new URLSearchParams(location.search).get("win");
+  if (asked && info[asked]) open(info[asked]);
+  document.getElementById("rs-close").onclick = function(){ dlg.close(); };
+  document.getElementById("rs-bought").onclick = function(){ post("/raffle-wins/" + cur.id + "/bought", {bought: cur.bought ? "0" : "1"}).then(function(){ location.reload(); }); };
+  document.getElementById("rs-win").onclick = function(){ post("/raffle-wins/" + cur.id + "/verdict", {won: "1"}).then(function(){ location.reload(); }); };
+  document.getElementById("rs-notwin").onclick = function(){ post("/raffle-wins/" + cur.id + "/verdict", {won: "0"}).then(function(){ location.reload(); }); };
+  var save = document.getElementById("rs-save");
+  ["rs-store-in", "rs-product-in", "rs-deadline-in"].forEach(function(id){ document.getElementById(id).oninput = function(){ save.style.display = ""; }; });
+  save.onclick = function(){
+    var s = document.getElementById("rs-store-in").value.trim(), p = document.getElementById("rs-product-in").value.trim(),
+        d = document.getElementById("rs-deadline-in").value.trim(), data = {};
+    if (s && s !== cur.store) data.store = s;
+    if (p && p !== cur.product) data.product = p;
+    if (d !== (cur.deadline_text || "")) data.deadline = d;
+    post("/raffle-wins/" + cur.id + "/fix", data).then(function(){ location.reload(); });
+  };
+  document.querySelectorAll("[data-store]").forEach(function(el){
+    el.onclick = function(){
+      var box = document.createElement("dialog"); box.className = "rs";
+      box.innerHTML = '<div class="hd"><h3>Rename store</h3></div><div class="bd"><label>Name<input type="text"></label></div>' +
+        '<div class="ft"><button type="button" class="ghost">Cancel</button><button type="button">Save</button></div>';
+      document.body.appendChild(box);
+      var input = box.querySelector("input"), btns = box.querySelectorAll(".ft button");
+      input.value = el.dataset.store;
+      btns[0].onclick = function(){ box.close(); box.remove(); };
+      btns[1].onclick = function(){ post("/raffle-wins/store", {old: el.dataset.store, "new": input.value.trim()}).then(function(){ location.reload(); }); };
+      box.showModal(); input.focus();
+    };
+  });
+  var menu = document.getElementById("rmenu");
+  menu.querySelector("button").onclick = function(e){ e.stopPropagation(); menu.classList.toggle("open"); };
+  menu.querySelector("div").onclick = function(e){ e.stopPropagation(); };
+  document.addEventListener("click", function(){ menu.classList.remove("open"); });
+  {% if state.running %}var poll = setInterval(function(){
+    fetch("/raffle-wins/state").then(function(r){ return r.json(); }).then(function(s){
+      if (!s.running) { clearInterval(poll); location.reload(); }
+      else { var p = document.getElementById("rw-run"); if (p) p.textContent = "Reading " + (s.inbox || "your inboxes") + "…"; }
+    });
+  }, 2000);{% endif %}
+})();
+</script>
+{% endblock %}

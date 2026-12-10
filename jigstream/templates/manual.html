@@ -598,6 +598,23 @@ its Successful Checkout links to the win and it counts as bought.</li>
 </ol>
 </section>{% endif %}
 
+{% if "otherwins.page" in pages %}<section id="other-raffles" data-title="Other raffle wins">
+<h2>Other raffle wins</h2>
+<div class="where">Sidebar → Bot tools → <b>Other raffle wins</b></div>
+<p>Wins from any other store's raffle, lottery or “chance to buy” drawing, such as Premium Bandai's. Target's drawings stay on
+<a href="#raffles">Raffle wins</a>. Wins are grouped by store, then by the product won; tap a product for the accounts that won it.</p>
+<ol class="steps">
+<li>Press <span class="ui">Scan</span>. It reads All Mail and Spam of your inboxes, read-only, for the usual win wording
+(“you've been selected as a winner”, “you won”, “lottery results”, “purchase period”) over the last year; <span class="ui">⋯</span> → <span class="ui">Scan the whole mailbox</span> goes further back.</li>
+<li>Wins forwarded from other accounts (Outlook auto-forwards into Gmail) count once per account, for the account they were first sent to.</li>
+<li>Rules decide first: entry confirmations, “not selected” notices and ads that say “enter for a chance” are left out. Emails the rules can't settle
+go to the local AI; when it isn't running they wait under <span class="ui">To check</span> for you to tap <span class="ui">It's a win</span> or <span class="ui">Not a win</span>.</li>
+<li>Tap a win for its account, deadline (the end of the purchase period), order and the email itself. Fix the store, product or deadline there.
+A store name you set is used for every email from that sender; Win / Not a win is used for the same kind of email from that sender and shown to the AI as an example. Tap a store's name to rename the whole group.</li>
+<li>When the store's order confirmation comes in (same store, same product, placed in the purchase period) the win shows its order and counts as bought, or tap <span class="ui">Mark bought</span>.</li>
+</ol>
+</section>{% endif %}
+
 {% if "sessionconvert.page" in pages %}<section id="convert" data-title="Valor → Polar">
 <h2>Valor → Polar</h2>
 <div class="where">Sidebar → Bot tools → <b>Valor → Polar</b> (on the Mac)</div>
