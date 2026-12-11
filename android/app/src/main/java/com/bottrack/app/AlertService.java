@@ -139,6 +139,7 @@ public class AlertService extends Service {
         for (int i = 0; tags != null && i < tags.length(); i++) {
             String t = tags.optString(i);
             if (t.startsWith("order-")) path += "#" + t;
+            if (t.equals("keys")) path = "keys/requests";
         }
         int id = (int) (m.optLong("time", System.currentTimeMillis() / 1000) % 1000000) + 10;
         Notification n = builder(ALERTS)

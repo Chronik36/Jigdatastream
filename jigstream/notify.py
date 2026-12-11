@@ -106,3 +106,22 @@ def order_moved(order, old, new, email_date, post=None):
     else:
         threading.Thread(target=send, daemon=True).start()
     return True
+
+
+def key_requests(n, post=None):
+    """Tell the paired phone that n new people asked for a BotTrack key (only on the Mac with the signing key). Only
+    the count goes out, never who asked. Tapping it opens the requests on the phone. Returns True if one was sent."""
+    t = topic()
+    if not t or n < 1:
+        return False
+    body = json.dumps({"topic": t, "title": "BotTrack key request",
+                       "message": f"{n} {'person is' if n == 1 else 'people are'} asking for a key. Tap to allow or ignore.",
+                       "tags": ["bottrack", "keys"], "priority": 3})
+    try:
+        req = urllib.request.Request(NTFY, data=body.encode(), method="POST", headers={"Content-Type": "application/json"})
+        (post or urllib.request.urlopen)(req, timeout=15).close()
+        logger.info("key request alert sent (%d)", n)
+        return True
+    except Exception as e:
+        logger.warning("couldn't send the key request alert: %s", e)
+        return False
