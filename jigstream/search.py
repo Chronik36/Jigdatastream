@@ -54,7 +54,8 @@ PAGES = [
     ("Keywords", "/keywords", "Bot tools", "keyword finder skus"),
     ("Products", "/products", "Bot tools", "research resale profit"),
     ("In-store stock", "/stock", "Bot tools", "stock target best buy in store"),
-    ("Raffle wins", "/raffles", "Bot tools", "raffle draw won wins"),
+    ("Raffle wins", "/raffles", "Bot tools", "raffle draw won wins target"),
+    ("Other raffle wins", "/raffle-wins", "Bot tools", "raffle lottery drawing chance to buy won wins bandai any store"),
     ("Valor → Polar", "/convert", "Bot tools", "convert sessions valor polar converter"),
     ("Manual", "/manual", "BotTrack", "help how to guide"),
     ("Logs", "/logs", "BotTrack", "log errors"),
@@ -199,6 +200,20 @@ def raffle_wins(con, words):
     return out
 
 
+def other_wins(con, words):
+    if not _has_table(con, "other_wins"):
+        return []
+    out = []
+    for r in _match(con, "other_wins", ["product", "store", "account", "subject", "order_number"], words, "received DESC",
+                    where="verdict <> 'no'"):
+        status = "To check" if r["verdict"] == "check" else "Bought" if (r["bought"] or r["order_id"]) else "Won"
+        hit = _hit(r, [("account", "account"), ("subject", "subject"), ("order_number", "order #")], words)
+        out.append({"kind": "win", "id": r["id"], "title": r["product"] or "Raffle win",
+                    "sub": " · ".join(b for b in (r["store"], "Won " + (r["received"] or "")[:10] if r["received"] else "") if b),
+                    "status": status, "hit": hit, "url": f"/raffle-wins?win={r['id']}"})
+    return out
+
+
 def expenses(con, words):
     if not _has_table(con, "expenses"):
         return []
@@ -245,7 +260,7 @@ def _quote(s):
     return quote(s or "", safe="")
 
 
-GROUPS = [("Orders", orders), ("Raffle wins", raffle_wins), ("Expenses", expenses), ("Accounts", accounts),
+GROUPS = [("Orders", orders), ("Raffle wins", raffle_wins), ("Other raffle wins", other_wins), ("Expenses", expenses), ("Accounts", accounts),
           ("Profiles", profiles)]
 
 
