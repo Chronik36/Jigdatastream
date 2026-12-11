@@ -296,3 +296,98 @@ def test_microsoft_sign_in_needs_an_app_id(monkeypatch):
     monkeypatch.setattr(msauth, "client_id", lambda: "")
     with pytest.raises(msauth.NotSetUp):
         msauth.start("me@outlook.com", post=lambda u, f: (500, {}))
+
+
+def fake_id_token(claims):
+    import base64
+    part = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"e30.{part}.sig"
+
+
+def test_signed_in_address_comes_from_the_id_token():
+    assert msauth.signed_in_as({"id_token": fake_id_token({"email": "Me@Outlook.com"})}) == "me@outlook.com"
+    assert msauth.signed_in_as({"id_token": fake_id_token({"preferred_username": "you@hotmail.com"})}) == "you@hotmail.com"
+    assert msauth.signed_in_as({"id_token": "junk"}, "typed@live.com") == "typed@live.com"
+    assert msauth.signed_in_as({}) == ""
+
+
+def test_browser_sign_in_adds_the_inbox_without_typing_it(tmp_path, monkeypatch):
+    import urllib.parse
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "environ", {k: v for k, v in os.environ.items()
+                                        if not k.startswith(("GMAIL", "LLM", "MAIL_", "MS_"))})
+    os.environ.update({"MS_CLIENT_ID": "00000000-0000-0000-0000-000000000000", "BOTTRACK_SEAL_ENV": "0"})
+    monkeypatch.setattr(appmod, "installed_models", lambda url: [])
+    checked = []
+    monkeypatch.setattr(appmod, "check_login", lambda c, a, p, server=None: checked.append((a, p, server.host)) or None)
+    monkeypatch.setattr(appmod, "run_sync", lambda *a, **k: {"order": 0, "botting_expense": 0, "other": 0,
+                                                              "skipped": 0, "error": 0, "failed_inboxes": []})
+    sent = []
+
+    def token(url, fields):
+        sent.append(fields)
+        return 200, {"access_token": "at-9", "refresh_token": "rt-9", "expires_in": 3600,
+                     "id_token": fake_id_token({"email": "me@outlook.com"})}
+    monkeypatch.setattr(msauth, "_post", lambda url, fields, post=None: token(url, fields))
+    msauth._tokens.clear()
+    app = appmod.create_app(str(tmp_path / "s.db"))
+    c = app.test_client()
+    assert "ms-signin" in c.get("/setup").get_data(as_text=True)
+
+    page = c.post("/setup/inbox/microsoft", data={"address": ""}, base_url="http://localhost:8765").get_data(as_text=True)
+    assert "login.microsoftonline.com" in page and "Use a code" in page
+    url = page.split('href="https://login.microsoftonline.com', 1)[1].split('"', 1)[0].replace("&amp;", "&")
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert q["redirect_uri"] == ["http://localhost:8765/setup/inbox/microsoft/done"]
+    assert q["code_challenge_method"] == ["S256"] and "openid" in q["scope"][0]
+    state = q["state"][0]
+    assert c.post("/setup/inbox/microsoft/check", data={"state": state}).get_json()["state"] == "waiting"
+
+    done = c.get(f"/setup/inbox/microsoft/done?code=c-1&state={state}", base_url="http://localhost:8765")
+    assert "Outlook connected" in done.get_data(as_text=True)
+    assert sent[-1]["grant_type"] == "authorization_code" and sent[-1]["code_verifier"]
+    assert checked == [("me@outlook.com", mailserver.OAUTH_MICROSOFT, "outlook.office365.com")]
+    assert msauth.has_token("me@outlook.com") and "me@outlook.com" in os.environ["GMAIL_ACCOUNTS"]
+    assert c.post("/setup/inbox/microsoft/check", data={"state": state}).get_json()["state"] == "done"
+    # the same code can't be used twice
+    again = c.get(f"/setup/inbox/microsoft/done?code=c-1&state={state}", base_url="http://localhost:8765")
+    assert "didn't finish" in again.get_data(as_text=True)
+
+
+def test_browser_sign_in_cancelled(monkeypatch):
+    monkeypatch.setattr(msauth, "client_id", lambda: "00000000-0000-0000-0000-000000000000")
+    started = msauth.browser_start(8765)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        msauth.browser_finish(started["state"], "", "access_denied")
+    assert msauth.browser_result(started["state"])["state"] == "failed"
+
+
+def test_code_sign_in_without_an_address(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "environ", {"MS_CLIENT_ID": "00000000-0000-0000-0000-000000000000", "BOTTRACK_SEAL_ENV": "0"})
+
+    def ms(url, fields):
+        if url.endswith("/devicecode"):
+            assert "openid" in fields["scope"]
+            return 200, {"device_code": "dev-2", "user_code": "WXYZ-9876", "interval": 0, "expires_in": 900}
+        return 200, {"access_token": "at-3", "refresh_token": "rt-3", "expires_in": 3600,
+                     "id_token": fake_id_token({"preferred_username": "friend@hotmail.com"})}
+    msauth.start("", post=ms)
+    assert msauth.poll("dev-2", post=ms) == "done"
+    assert msauth.address_for("dev-2") == "friend@hotmail.com" and msauth.has_token("friend@hotmail.com")
+
+
+def test_pasting_a_microsoft_app_id_turns_the_button_on(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "environ", {k: v for k, v in os.environ.items()
+                                        if not k.startswith(("GMAIL", "LLM", "MAIL_", "MS_"))})
+    monkeypatch.setattr(appmod, "installed_models", lambda url: [])
+    monkeypatch.setattr(msauth, "Path", lambda *_: tmp_path / "none")
+    app = appmod.create_app(str(tmp_path / "s.db"))
+    c = app.test_client()
+    page = c.get("/setup").get_data(as_text=True)
+    assert "ms-signin" not in page and "Have a Microsoft app ID?" in page
+    c.post("/setup/microsoft-app", data={"client_id": "not-an-id"})
+    assert not msauth.available()
+    c.post("/setup/microsoft-app", data={"client_id": "11111111-2222-3333-4444-555555555555"})
+    assert msauth.available() and "ms-signin" in c.get("/setup").get_data(as_text=True)
