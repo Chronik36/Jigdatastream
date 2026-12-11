@@ -67,6 +67,18 @@ def signing_key():
     return os.environ.get("BOTTRACK_SIGNING_KEY", "").strip()
 
 
+def is_owner():
+    """This copy holds the signing key that matches the public key every release ships with: jacob's own Mac and
+    nobody else's. Only here can key requests be seen or answered (from the Mac or a phone paired to it)."""
+    mine, shipped = signing_key(), public_key()
+    if not mine or not shipped:
+        return False
+    try:
+        return public_of(mine) == shipped
+    except Exception:
+        return False
+
+
 def new_signing_key():
     """(private, public), both base64. The private one stays on jacob's computer."""
     from cryptography.hazmat.primitives import serialization
@@ -199,7 +211,7 @@ def init_app(app, had_data=False):
     @app.context_processor
     def key_banner():
         asks = 0
-        if signing_key():
+        if is_owner():
             try:
                 asks = len(keyrequests.waiting(_keys_con()))
             except Exception:
@@ -275,7 +287,7 @@ def keys_page():
     con = _keys_con()
     rows = [dict(r) for r in con.execute("SELECT * FROM license_keys ORDER BY issued_at DESC")]
     return render_template("keys.html", mine=mine, public=public_of(mine) if mine else "", shipped=public_key(),
-                           rows=rows, made=request.args.get("made", ""), asks=keyrequests.waiting(con) if mine else [],
+                           rows=rows, made=request.args.get("made", ""), asks=keyrequests.waiting(con) if is_owner() else [],
                            testing=os.environ.get("BOTTRACK_TEST_LOCK") == "1")
 
 

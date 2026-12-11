@@ -1,4 +1,5 @@
 import os
+import re
 
 from jigstream import accountkeys, db, keyrequests
 from jigstream.app import create_app
@@ -104,7 +105,11 @@ def test_the_key_screen_offers_a_request(tmp_path, monkeypatch):
 
 
 def test_requests_show_on_the_keys_page(tmp_path, monkeypatch):
-    private, _ = accountkeys.new_signing_key()
+    private, public = accountkeys.new_signing_key()
+    pub = tmp_path / "pub.txt"
+    pub.write_text(public)
+    monkeypatch.setattr(accountkeys, "PUBLIC_FILE", pub)
+    monkeypatch.setattr(accountkeys, "revoked_ids", lambda *a: set())
     monkeypatch.setenv("BOTTRACK_SIGNING_KEY", private)
     monkeypatch.chdir(tmp_path)
     app = create_app(str(tmp_path / "k.db"))
@@ -118,3 +123,81 @@ def test_requests_show_on_the_keys_page(tmp_path, monkeypatch):
     assert "pal@gmail.com" in html and "Allow" in html
     c.post("/keys/requests/ignore", data={"email": "pal@gmail.com"})
     assert not keyrequests.waiting(con)
+
+
+def test_allow_and_ignore_from_the_paired_phone(tmp_path, monkeypatch):
+    from werkzeug.security import generate_password_hash
+    from jigstream import mobile
+    private, public = accountkeys.new_signing_key()
+    pub = tmp_path / "pub.txt"
+    pub.write_text(public)
+    monkeypatch.setattr(accountkeys, "PUBLIC_FILE", pub)
+    monkeypatch.setattr(accountkeys, "revoked_ids", lambda *a: set())
+    monkeypatch.setattr(os, "environ", {k: v for k, v in os.environ.items() if not k.startswith(("PHONE", "GMAIL"))})
+    os.environ.update(BOTTRACK_SIGNING_KEY=private, PHONE_ACCESS="1", PHONE_EMAIL="me@example.com",
+                      PHONE_PASSWORD_HASH=generate_password_hash("made up pass"))
+    monkeypatch.chdir(tmp_path)
+    mobile.failures.clear()
+    app = create_app(str(tmp_path / "k.db"))
+    con = db.connect(str(tmp_path / "k.db"))
+    con.executescript(keyrequests.SCHEMA)
+    for who in ("pal@example.com", "nope@example.com"):
+        con.execute("INSERT INTO key_requests (email, name, asked_at, inbox) VALUES (?, 'Pal', '2026-10-24T10:00:00', 'dev@example.com')", (who,))
+    con.commit()
+    sent = []
+    monkeypatch.setattr(keyrequests, "allow", lambda con, config, address, days=None: sent.append((address, days)))
+
+    def phone():
+        c = app.test_client()
+        c.environ_base.update(REMOTE_ADDR="127.0.0.1", HTTP_CF_CONNECTING_IP="198.51.100.7")
+        return c
+
+    # not paired: nothing
+    stranger = phone()
+    assert stranger.get("/keys/requests").status_code == 302
+    assert stranger.post("/keys/requests/allow", data={"email": "pal@example.com"}).status_code == 302 and not sent
+
+    c = phone()
+    c.get("/m/pair?k=" + os.environ["PHONE_PAIR_KEY"])
+    orders = c.get("/orders").get_data(as_text=True)
+    assert "2 people are asking" in orders and 'href="/keys/requests"' in orders  # the pending badge on every page
+    page = c.get("/keys/requests").get_data(as_text=True)
+    assert "pal@example.com" in page and "Allow" in page and "Ignore" in page
+    t = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+    assert c.post("/keys/requests/allow", data={"email": "pal@example.com"}).status_code == 400  # needs the page token
+    r = c.post("/keys/requests/allow", data={"csrf": t, "email": "pal@example.com", "days": "30"})
+    assert r.headers["Location"].endswith("/keys/requests") and sent == [("pal@example.com", "30")]
+    c.post("/keys/requests/ignore", data={"csrf": t, "email": "nope@example.com"})
+    assert [a["email"] for a in keyrequests.waiting(con)] == ["pal@example.com"]  # allow was faked above
+    assert c.get("/keys").status_code == 302  # the full Account keys page stays on the Mac
+
+    # the Mac's own window goes to its full page
+    mac = app.test_client()
+    assert mac.get("/keys/requests").headers["Location"].endswith("/keys#requests")
+
+    # someone else's copy with a signing key of their own (not the one releases ship with): no requests at all
+    other, _ = accountkeys.new_signing_key()
+    os.environ["BOTTRACK_SIGNING_KEY"] = other
+    assert not accountkeys.is_owner()
+    assert c.get("/keys/requests").headers["Location"] == "/"
+    assert c.post("/keys/requests/allow", data={"csrf": t, "email": "pal@example.com"}).headers["Location"] == "/"
+    assert mac.get("/keys/requests").headers["Location"] == "/"
+    assert len(sent) == 1
+
+
+def test_phone_alert_for_new_requests_names_nobody(monkeypatch):
+    import json
+    from jigstream import notify
+    monkeypatch.setenv("PHONE_ACCESS", "1")
+    monkeypatch.setenv("PHONE_PAIR_TOPIC", "bottrack-madeuptopic")
+    monkeypatch.delenv("PHONE_ALERTS", raising=False)
+    got = []
+
+    class R:
+        def close(self):
+            pass
+
+    assert notify.key_requests(2, post=lambda req, timeout: got.append(json.loads(req.data)) or R())
+    assert got[0]["topic"] == "bottrack-madeuptopic-alerts" and "keys" in got[0]["tags"]
+    assert "@" not in got[0]["message"] and "2 people" in got[0]["message"]
+    assert not notify.key_requests(0, post=lambda *a, **k: R())

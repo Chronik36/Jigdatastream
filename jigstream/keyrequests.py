@@ -225,9 +225,12 @@ def start(app):
                 from . import db
                 from .config import Config
                 config = Config.from_env()
-                if accountkeys.signing_key():
-                    note_requests(db.connect(app.config.get("DB_PATH")), config)
+                if accountkeys.is_owner():
+                    new = note_requests(db.connect(app.config.get("DB_PATH")), config)
                     _looked["requests"] = time.time()
+                    if new:
+                        from . import notify
+                        notify.key_requests(new)
                 elif os.environ.get("BOTTRACK_KEY_ASKED") and accountkeys.status([a for a, _ in config.accounts])["why"]:
                     look_for_key(config)
             except Exception:
@@ -285,8 +288,27 @@ def check_now():
 
 
 def _developer_here():
+    """jacob's Mac (the one holding the signing key), from its own window or from a phone paired to it. The phone
+    only asks; the key is made and emailed on the Mac and the signing key never leaves it."""
+    from .mobile import from_this_mac, signed_in
+    return accountkeys.is_owner() and (from_this_mac() or signed_in())
+
+
+def _back():
     from .mobile import from_this_mac
-    return from_this_mac() and accountkeys.signing_key()
+    return url_for("accountkeys.keys_page") + "#requests" if from_this_mac() else url_for("keyrequests.phone_page")
+
+
+@bp.get("/keys/requests")
+def phone_page():
+    """The requests alone, for the phone (the full Account keys page stays on the Mac)."""
+    from flask import render_template
+    from .mobile import from_this_mac
+    if not _developer_here():
+        return redirect("/")
+    if from_this_mac():
+        return redirect(url_for("accountkeys.keys_page") + "#requests")
+    return render_template("keyrequests_phone.html", asks=waiting(_con()))
 
 
 @bp.post("/keys/requests/look")
@@ -297,7 +319,7 @@ def look_requests():
     n = note_requests(_con(), Config.from_env())
     _looked["requests"] = time.time()
     flash(f"{n} new request{'s' if n != 1 else ''}." if n else "No new requests.")
-    return redirect(url_for("accountkeys.keys_page"))
+    return redirect(_back())
 
 
 @bp.post("/keys/requests/allow")
@@ -311,9 +333,9 @@ def allow_page():
     except Exception as e:
         logger.warning("allowing %s failed: %s", address, e)
         flash(f"Couldn't send the key to {address}: {e}")
-        return redirect(url_for("accountkeys.keys_page"))
+        return redirect(_back())
     flash(f"Key sent to {address}. Their BotTrack unlocks within a minute.")
-    return redirect(url_for("accountkeys.keys_page"))
+    return redirect(_back())
 
 
 @bp.post("/keys/requests/ignore")
@@ -324,4 +346,4 @@ def ignore_page():
     con.execute("UPDATE key_requests SET status='ignored', done_at=? WHERE email=?",
                 (datetime.now(timezone.utc).strftime("%Y-%m-%d"), request.form.get("email", "")))
     con.commit()
-    return redirect(url_for("accountkeys.keys_page"))
+    return redirect(_back())
