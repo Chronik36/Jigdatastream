@@ -234,7 +234,9 @@ def launch(con, bid, db_path, popen=subprocess.Popen):
         a = con.execute("SELECT site FROM store_accounts WHERE id = ?", (b["account_id"],)).fetchone()
         url = SITE_URLS.get(a["site"]) if a else None
     args = [chrome, f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", "--new-window",
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--disk-cache-size=104857600",  # 100 MB of cache per browser, not Chrome's open-ended default
+            "--disable-features=OptimizationGuideModelDownloading"]  # no multi-GB on-device AI model per browser
     if relay:
         args += [f"--proxy-server=http://127.0.0.1:{relay.port}", "--proxy-bypass-list=<-loopback>"]
     args.append(url or "about:blank")
