@@ -5,7 +5,7 @@
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px">
 <label>Vendor<br><input name="vendor" id="x-vendor" required style="width:100%"></label>
 <label>Amount<br><input name="amount" id="x-amount" inputmode="decimal" placeholder="0.00" style="width:100%"></label>
-<label>Category<br><select name="category" id="x-category" style="width:100%">{% for c in categories %}<option value="{{c}}">{{c|replace("_", " ")|capitalize}}</option>{% endfor %}</select></label>
+<label>Category<br><select name="category" id="x-category" style="width:100%">{% for c in categories %}<option value="{{c}}">{{c|replace("_", " ")|capitalize}}</option>{% endfor %}<option value="product" title="Bought to resell: it moves to Orders and leaves your expenses">Product for resale</option></select></label>
 <label>Date<br><input type="date" name="date" id="x-date" style="width:100%"></label>
 <label>Billing<br><select name="billing_period" id="x-billing" style="width:100%"><option value="">Not set</option>{% for p in periods %}<option value="{{p}}">{{p|replace("_", " ")|capitalize}}</option>{% endfor %}</select></label>
 <label>Currency<br><input name="currency" id="x-currency" value="USD" maxlength="3" style="width:100%"></label>

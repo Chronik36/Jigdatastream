@@ -389,11 +389,46 @@ def _form():
             "billing_period": period if period in BILLING_PERIODS else None}
 
 
+# "Product for resale" in the category pickers: not a business expense. Things bought to resell count with your
+# orders (spend, cost when sold), so picking it moves the row to Orders and out of every expense total and budget.
+PRODUCT = "product"
+
+
+def _is_product():
+    return request.form.get("category") == PRODUCT
+
+
+def _to_orders(f, e=None):
+    """Make a product buy an order. One that came from an email is re-read as an order (it moves to Orders and the
+    AI learns this kind of email isn't an expense); one typed in, or with no email to read, becomes an order here."""
+    c = _con()
+    store = Store(c)
+    taught = False
+    if e:
+        c.execute("UPDATE bank_transactions SET match_kind = NULL, match_id = NULL, match_how = NULL"
+                  " WHERE match_kind = 'expense' AND match_id = ?", (e["id"],))
+        store.delete_expense(e["id"])
+        if not (e["message_id"] or "").startswith("manual:"):
+            taught = _relabel_email(c, e["message_id"], "ordered")
+    if not taught:
+        amount = f.get("amount", e["amount"] if e else None)
+        store.add_order({"retailer": f["vendor"], "order_date": f["date"] or date.today().isoformat(),
+                         "items": [{"name": f["description"] or "Product", "quantity": 1, "price": amount}],
+                         "total": amount, "currency": f["currency"], "shipping_status": "delivered"})
+        bank.auto_match(c)  # its card charge now pays for an order
+    logger.info("expense %s moved to Orders as a product buy (email: %s)", e["id"] if e else "new", taught)
+    flash(f"{f['vendor']} is a product, not a business expense: it moved to Orders."
+          + (" The AI re-reads its email and learns from it." if taught else ""))
+
+
 @pages.post("/expenses/new")
 def expense_new():
     f = _form()
     if not f["vendor"] or f["amount"] is None:
         flash("Enter who you paid and how much.")
+        return _back()
+    if _is_product():
+        _to_orders(f)
         return _back()
     Store(_con()).add_expense(f)
     logger.info("expense added by hand")
@@ -413,6 +448,9 @@ def expense_edit(expense_id):
         f["vendor"] = f["vendor"] or e["vendor"]
         if f["amount"] is None:
             f.pop("amount")
+        if _is_product():
+            _to_orders(f, e)
+            return _back()
         repeats = request.form.get("repeats", "")
         if repeats in BILLING_PERIODS:
             f["billing_period"] = repeats
@@ -660,6 +698,9 @@ def review_save(expense_id):
         f["vendor"] = f["vendor"] or e["vendor"]
         if f["amount"] is None:
             f.pop("amount")
+        if _is_product():
+            _to_orders(f, e)
+            return redirect(url_for("expenses.review_page", id=nxt, show=request.form.get("show") or None))
         changed = any(f.get(k) != e.get(k) for k in ("vendor", "amount", "category", "billing_period") if k in f)
         store.update_expense(expense_id, dict(f, reviewed=1))
         config = Config.from_env()

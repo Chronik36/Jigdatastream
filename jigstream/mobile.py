@@ -15,7 +15,7 @@ import socket
 import subprocess
 import time
 from datetime import timedelta
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlparse, urlsplit
 
 from flask import (Blueprint, abort, current_app, flash, has_request_context, jsonify, redirect, render_template,
                    request, session, url_for)
@@ -126,6 +126,15 @@ def csrf_token():
     return session["csrf"]
 
 
+def _same_site_back():
+    """The page a form was sent from, only when it's one of BotTrack's own (never another site)."""
+    ref = urlsplit(request.referrer or "")
+    if ref.netloc and ref.netloc != request.host:
+        return "/"
+    path = ref.path if ref.path.startswith("/") and not ref.path.startswith(("//", "/\\")) else "/"
+    return path + ("?" + ref.query if ref.query else "")
+
+
 def token_ok():
     expected = session.get("csrf")
     sent = request.form.get("csrf") or request.headers.get("X-CSRF-Token", "")  # base.html adds both on phones
@@ -194,6 +203,11 @@ def init_app(app):
                 return redirect("/")
             abort(403)
         if request.method == "POST" and not token_ok():
+            logger.warning("phone %s to %s without the page token", request.method, request.path)
+            if request.headers.get("Sec-Fetch-Mode") == "navigate":
+                # A form sent from a page: back to it with a note, not a bare "Bad Request" page.
+                flash("Nothing was saved: that page was out of date. It's reloaded now, try again.")
+                return redirect(_same_site_back())
             abort(400)
         return None
 
