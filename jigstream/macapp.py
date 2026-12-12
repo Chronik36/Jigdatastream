@@ -282,6 +282,11 @@ def main():
     model = config.llm_model
     models_dir = DATA / "models"
     models_dir.mkdir(exist_ok=True)
+    try:  # the engine isn't running yet, so no download is under way: clear what cut-off ones left
+        from . import storage
+        storage.prune_models(models_dir, orphan_age=0)
+    except Exception:
+        logger.exception("couldn't clear unfinished model downloads")
 
     use_mlx = config.llm_engine == "mlx"
     if use_mlx and not engines.mlx_available():
@@ -326,6 +331,8 @@ def main():
     peersync.start(app)  # keeps a linked Mac or PC the same as this one
     from . import backup
     backup.start(app)  # a locked backup every day, once a backup password is set
+    from . import storage
+    storage.start(app)  # cleans old logs, download leftovers, unused models and caches every day
     from . import keyrequests
     keyrequests.start(app)  # requests for keys (jacob's computer), a key arriving by email (everyone else)
 
