@@ -201,7 +201,12 @@ def mark_item():
 def expense_category(expense_id):
     con = _con()
     cat = request.form.get("category", "")
-    if cat in EXPENSE_CATEGORIES:
+    e = Store(con).expense(expense_id) if cat == "product" else None
+    if e:  # bought to resell: it's an order, not a business expense
+        from .expensepages import _to_orders
+        _to_orders(dict(e, currency=e["currency"] or "USD"), e)
+        mark(con, f"e{expense_id}", "fixed")
+    elif cat in EXPENSE_CATEGORIES:
         con.execute("UPDATE expenses SET category = ? WHERE id = ?", (cat, expense_id))
         con.commit()
         mark(con, f"e{expense_id}", "fixed")

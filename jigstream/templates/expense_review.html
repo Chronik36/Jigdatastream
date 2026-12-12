@@ -18,7 +18,7 @@
 <label>Date<input type="date" name="date" value="{{(e.date or '')[:10]}}"></label>
 <label>Billed<select name="billing_period"><option value="">-</option>{% for p in periods %}<option value="{{p}}" {{"selected" if p == e.billing_period}}>{{p|replace("_", " ")|capitalize}}</option>{% endfor %}</select></label>
 <label class="wide">What it was for<input name="description" value="{{e.description or ''}}"></label>
-<fieldset class="wide rvcats"><legend class="muted small">Category</legend>{% for c in categories %}<label class="rvcat"><input type="radio" name="category" value="{{c}}" {{"checked" if c == (e.category or "other")}}><span>{{c|replace("_", " ")|capitalize}}</span></label>{% endfor %}</fieldset>
+<fieldset class="wide rvcats"><legend class="muted small">Category</legend>{% for c in categories %}<label class="rvcat"><input type="radio" name="category" value="{{c}}" {{"checked" if c == (e.category or "other")}}><span>{{c|replace("_", " ")|capitalize}}</span></label>{% endfor %}<label class="rvcat" title="Bought to resell: it moves to Orders and leaves your expenses"><input type="radio" name="category" value="product"><span>Product for resale</span></label></fieldset>
 <div class="wide rvbtns"><button>{{"Save & next" if nxt else "Save"}}</button>{% if nxt %}<a class="btn ghost" href="/expenses/review?id={{nxt}}{{'&show=all' if show == 'all'}}">Skip</a>{% endif %}</div>
 </form>
 <form method="post" action="/expenses/{{e.id}}/is" class="rvnot" id="rv-is" data-confirm="Not a botting expense? It leaves Expenses, and its email teaches the AI what it really is.">

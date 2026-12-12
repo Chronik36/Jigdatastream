@@ -35,7 +35,9 @@ tr.pg-more{display:none !important}
   // Every form and script request from a phone carries this page's token (see mobile.token_ok).
   var token = document.querySelector('meta[name=csrf]').content;
   function stamp(form) {
-    if ((form.method || '').toLowerCase() !== 'post' || form.querySelector('input[name=csrf]')) return;
+    // getAttribute, not form.method: a field named "method" (or "action") hides those properties, and one
+    // bad form used to stop every form after it on the page from getting the token (a Bad Request on send).
+    if ((form.getAttribute('method') || '').toLowerCase() !== 'post' || form.querySelector('input[name=csrf]')) return;
     var i = document.createElement('input');
     i.type = 'hidden'; i.name = 'csrf'; i.value = token;
     form.appendChild(i);
