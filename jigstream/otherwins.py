@@ -295,6 +295,10 @@ def parse(raw, inbox="", lessons=None):
         verdict, why = taught, "you said so for this kind of email"
         if verdict == "no":
             return None
+    elif domain and domain in (lessons or {}).get("blocked", ()):
+        return None  # you said nothing from this sender is a raffle win
+    elif verdict == "win" and domain and domain in (lessons or {}).get("doubt", ()):
+        verdict, why = "check", "you marked an email from this sender not a win before"
     product, how = product_of(subject, text, html)
     dl_text, dl = deadline_of(text, received)
     account = winner_account(msg, forwarded, inbox)
@@ -382,6 +386,7 @@ def setup(con):
         );
         CREATE INDEX IF NOT EXISTS other_wins_domain ON other_wins (domain);
         CREATE TABLE IF NOT EXISTS other_win_stores (domain TEXT PRIMARY KEY, store TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS other_win_blocks (domain TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '');
     """)
 
 
@@ -391,11 +396,22 @@ def ensure(con):
 
 
 def lessons(con):
-    """{"store": {domain: name}, "verdict": {(domain, subject shape): "win"|"no"}} from your corrections."""
+    """What your corrections teach the next scan:
+    store: {domain: name you set}
+    verdict: {(domain, subject shape): "win"|"no"}: the same kind of email from that sender follows your choice
+    blocked: domains you said never send raffle wins (skipped entirely)
+    doubt: domains you've marked Not a win that have no wins at all: their new "wins" wait under To check (and
+           the AI, which sees your choices as examples) instead of counting straight away. A store that does send
+           you real wins (Bandai) keeps counting them even after you mark one of its ads."""
     ensure(con)
-    out = {"store": {r["domain"]: r["store"] for r in con.execute("SELECT * FROM other_win_stores")}, "verdict": {}}
+    out = {"store": {r["domain"]: r["store"] for r in con.execute("SELECT * FROM other_win_stores")}, "verdict": {},
+           "blocked": {r["domain"] for r in con.execute("SELECT domain FROM other_win_blocks")}}
+    said = {}
     for r in con.execute("SELECT domain, subject, verdict FROM other_wins WHERE verdict_by = 'hand' ORDER BY id"):
         out["verdict"][(r["domain"], subject_shape(r["subject"]))] = r["verdict"]
+        said.setdefault(r["domain"], set()).add(r["verdict"])
+    has_wins = {r[0] for r in con.execute("SELECT DISTINCT domain FROM other_wins WHERE verdict = 'win'")}
+    out["doubt"] = {d for d, v in said.items() if d and v == {"no"} and d not in has_wins}
     return out
 
 
@@ -432,19 +448,55 @@ def save(con, wins):
     return new
 
 
-def set_verdict(con, win_id, won):
-    """Win / Not a win by hand. Teaches: the same kind of email from that sender follows it, and the AI sees it."""
+# Why a pick isn't a win (the Not a win choices on the page).
+NOT_WIN = {"not_raffle": "Not a raffle (an ad, newsletter, order or other email)",
+           "entry": "Only an entry confirmation",
+           "lost": "A drawing I didn't win",
+           "other": "Something else"}
+
+
+def set_verdict(con, win_id, won, reason="", whole_sender=False):
+    """Win / Not a win by hand. Teaches: the same kind of email from that sender follows it from now on, earlier
+    picks like it change with it, new "wins" from a sender you've only said no to wait under To check, and the AI
+    sees it as an example. whole_sender: nothing from that sender's domain is a raffle win (all its picks go).
+    Returns how many other picks changed with it."""
     ensure(con)
-    con.execute("UPDATE other_wins SET verdict=?, verdict_by='hand', why='you said so' WHERE id=?",
-                ("win" if won else "no", win_id))
+    verdict = "win" if won else "no"
+    why = "you said it's a win" if won else f"you said: {NOT_WIN.get(reason, NOT_WIN['other']).split(' (')[0].lower()}"
+    con.execute("UPDATE other_wins SET verdict=?, verdict_by='hand', why=? WHERE id=?", (verdict, why, win_id))
     r = con.execute("SELECT domain, subject FROM other_wins WHERE id=?", (win_id,)).fetchone()
-    if r:
-        shape = subject_shape(r["subject"])
-        for o in con.execute("SELECT id, subject FROM other_wins WHERE domain=? AND verdict_by<>'hand' AND id<>?",
-                             (r["domain"], win_id)).fetchall():
-            if subject_shape(o["subject"]) == shape:
-                con.execute("UPDATE other_wins SET verdict=?, verdict_by='rules', why='same as one you marked' WHERE id=?",
-                            ("win" if won else "no", o["id"]))
+    if not r:
+        return 0
+    changed = 0
+    if won and r["domain"]:
+        con.execute("DELETE FROM other_win_blocks WHERE domain=?", (r["domain"],))
+    if not won and whole_sender and r["domain"]:
+        con.execute("INSERT INTO other_win_blocks (domain, reason) VALUES (?, ?) ON CONFLICT(domain) DO UPDATE SET"
+                    " reason=excluded.reason", (r["domain"], reason or "other"))
+        changed += con.execute("UPDATE other_wins SET verdict='no', verdict_by='rules', why='you said nothing from this"
+                               " sender is a raffle win' WHERE domain=? AND verdict_by<>'hand' AND id<>? AND verdict<>'no'",
+                               (r["domain"], win_id)).rowcount
+    shape = subject_shape(r["subject"])
+    for o in con.execute("SELECT id, subject FROM other_wins WHERE domain=? AND verdict_by<>'hand' AND id<>? AND verdict<>?",
+                         (r["domain"], win_id, verdict)).fetchall():
+        if subject_shape(o["subject"]) == shape:
+            con.execute("UPDATE other_wins SET verdict=?, verdict_by='rules', why='same as one you marked' WHERE id=?",
+                        (verdict, o["id"]))
+            changed += 1
+    return changed
+
+
+def blocked(con):
+    """[(domain, store, reason)] senders you said never send raffle wins."""
+    ensure(con)
+    return [(r["domain"], r["store"] or r["domain"], r["reason"]) for r in con.execute(
+        "SELECT b.domain, b.reason, (SELECT store FROM other_wins w WHERE w.domain = b.domain LIMIT 1) AS store"
+        " FROM other_win_blocks b ORDER BY b.domain")]
+
+
+def unblock(con, domain):
+    ensure(con)
+    con.execute("DELETE FROM other_win_blocks WHERE domain=?", (domain,))
 
 
 def set_store(con, win_id, store):
@@ -502,7 +554,9 @@ CANCELLED = ("cancelled", "refunded", "returned")
 
 
 def status(row, now=None):
-    """check (not yet sure it's a win) / bought / due / missed / open (no deadline read)."""
+    """no (you said not a win) / check (not yet sure it's a win) / bought / due / missed / open (no deadline read)."""
+    if row["verdict"] == "no":
+        return "no"
     if row["verdict"] == "check":
         return "check"
     if row["bought"] or (row.get("order_id") and row.get("order_status") not in CANCELLED):
@@ -516,7 +570,9 @@ def status(row, now=None):
 def rows(con, show="all", now=None):
     ensure(con)
     out = []
-    for r in con.execute("SELECT * FROM other_wins WHERE verdict <> 'no' ORDER BY received DESC").fetchall():
+    # not-wins (yours, ones like them, the AI's) are only listed under Not wins, so you can put one back
+    which = "=" if show == "no" else "<>"
+    for r in con.execute(f"SELECT * FROM other_wins WHERE verdict {which} 'no' ORDER BY received DESC").fetchall():
         d = dict(r)
         d["status"] = status(d, now)
         if show == "all" or d["status"] == show or (show == "tobuy" and d["status"] in ("due", "open")):
@@ -531,7 +587,7 @@ def _key(text):
 def grouped(wins):
     """[(store, [(product, [win, ...]), ...]), ...]: stores with something to buy first, then by name; products
     by soonest deadline; a product named the same way (any case or punctuation) is one product."""
-    rank = {"due": 0, "open": 0, "check": 1, "bought": 2, "missed": 3}
+    rank = {"due": 0, "open": 0, "check": 1, "bought": 2, "missed": 3, "no": 4}
     stores = {}
     for w in wins:
         s = stores.setdefault(_key(w["store"]) or "unknown", {"name": w["store"] or "Unknown store", "products": {}})
@@ -560,6 +616,8 @@ def summary(wins):
     check = [w for w in wins if w["status"] == "check"]
     if check:
         return "check", "", f"{len(check)} to check"
+    if all(w["status"] == "no" for w in wins):
+        return "no", "", "Not a win" if len(wins) == 1 else f"{len(wins)} not wins"
     if all(w["status"] == "bought" for w in wins):
         return "bought", "", "Bought" if len(wins) == 1 else f"All {len(wins)} bought"
     bought = sum(1 for w in wins if w["status"] == "bought")
@@ -730,6 +788,14 @@ def _run(db_path, config, days):
 # ---------------------------------------------------------------------------------------------------------------
 # The page
 
+def email_id(w):
+    """The email's own Message-ID (a win is stored as "<id>|account": one email sent to several accounts is one win
+    each), or "" when the email had none and can't be opened again."""
+    mid = (w.get("message_id") or "").rsplit("|", 1)[0]
+    made_up = mid.startswith(f"<{w.get('inbox') or ''}:")  # parse() makes one up when the header is missing
+    return mid if mid.startswith("<") and "@" in mid and not made_up else ""
+
+
 SHEET_FIELDS = ("id", "store", "product", "account", "received", "deadline", "deadline_text", "status", "bought", "verdict",
                 "verdict_by", "why", "order_id", "order_number", "order_status", "inbox", "sender", "domain", "subject",
                 "snippet")
@@ -751,18 +817,20 @@ def _blueprint():
     @bp.get("/raffle-wins")
     def page():
         show = request.args.get("show", "all")
-        show = show if show in ("all", "tobuy", "check", "bought", "missed") else "all"
+        show = show if show in ("all", "tobuy", "check", "bought", "missed", "no") else "all"
         c = con()
         match_orders(c)
-        everything = rows(c)
-        wins = [w for w in everything if show == "all" or w["status"] == show
-                or (show == "tobuy" and w["status"] in ("due", "open"))]
+        everything, nots = rows(c), rows(c, "no")
+        wins = nots if show == "no" else [w for w in everything if show == "all" or w["status"] == show
+                                          or (show == "tobuy" and w["status"] in ("due", "open"))]
         counts = {k: sum(1 for w in everything if w["status"] == k) for k in ("due", "open", "check", "bought", "missed")}
         counts["tobuy"] = counts["due"] + counts["open"]
-        info = {w["id"]: {k: w.get(k) for k in SHEET_FIELDS} for w in wins}
+        counts["no"] = len(nots)
+        info = {w["id"]: dict({k: w.get(k) for k in SHEET_FIELDS}, email_id=email_id(w)) for w in wins}
         return render_template("otherwins.html", groups=grouped(wins), show=show, counts=counts, total=len(everything),
                                stores=len({_key(w["store"]) for w in everything}), state=state,
-                               inboxes=len(Config.from_env().accounts), info=info, summary=summary)
+                               inboxes=len(Config.from_env().accounts), info=info, summary=summary,
+                               not_win=NOT_WIN, blocked=blocked(c))
 
     @bp.post("/raffle-wins/scan")
     def start_scan():
@@ -786,7 +854,16 @@ def _blueprint():
 
     @bp.post("/raffle-wins/<int:win_id>/verdict")
     def verdict(win_id):
-        set_verdict(con(), win_id, request.form.get("won") == "1")
+        reason = request.form.get("reason", "")
+        more = set_verdict(con(), win_id, request.form.get("won") == "1", reason if reason in NOT_WIN else "",
+                           request.form.get("whole_sender") == "1")
+        if request.headers.get("X-Requested-With"):
+            return jsonify(ok=True, more=more)
+        return done()
+
+    @bp.post("/raffle-wins/unblock")
+    def unblock_sender():
+        unblock(con(), request.form.get("domain", ""))
         return done()
 
     @bp.post("/raffle-wins/<int:win_id>/fix")

@@ -213,3 +213,72 @@ def test_scan_inbox_reads_and_logs_out(monkeypatch):
     monkeypatch.setattr(otherwins, "is_gmail", lambda i: True)
     wins = otherwins.scan_inbox({}, "me@gmail.example", "not-a-password")
     assert len(wins) == 1 and wins[0]["product"] == PRODUCT and FakeImap.logged_out
+
+
+def ad_email(mid="<ad1@example.com>", subject="Congratulations to our lucky winners!"):
+    return win_email(sender='"Made Up Deals" <news@deals.example>', subject=subject, mid=mid, body=html(
+        "Congratulations to the lucky winners of last week's raffle! You could win next time: enter now."))
+
+
+def test_not_a_raffle_removes_it_and_teaches(tmp_path):
+    con = db.connect(tmp_path / "w.db")
+    ad = otherwins.parse(ad_email(), "me@gmail.example")
+    assert ad and ad["verdict"] == "win"  # the rules are fooled by it
+    twin = otherwins.parse(ad_email(mid="<ad2@example.com>"), "me@gmail.example")
+    otherwins.save(con, [ad, twin, otherwins.parse(win_email(), "me@gmail.example")])
+    ids = {r["message_id"].split("|")[0]: r["id"] for r in con.execute("SELECT id, message_id FROM other_wins")}
+    # the same kind of email from that sender goes with it
+    assert otherwins.set_verdict(con, ids["<ad1@example.com>"], False, "not_raffle") == 1
+    assert [w["domain"] for w in otherwins.rows(con)] == ["toys-shop.example"]
+    nots = otherwins.rows(con, "no")
+    assert {w["status"] for w in nots} == {"no"} and len(nots) == 2
+    assert "not a raffle" in nots[0]["why"] or "not a raffle" in nots[1]["why"]
+    teach = otherwins.lessons(con)
+    assert otherwins.parse(ad_email(mid="<ad3@example.com>"), "me@gmail.example", teach) is None
+    # another kind of email from a sender you've only said no to waits under To check
+    other = otherwins.parse(ad_email(mid="<ad4@example.com>", subject="Winner announcement"), "me@gmail.example", teach)
+    assert other["verdict"] == "check"
+    # a store with real wins keeps counting them after one of its ads is marked
+    assert "toys-shop.example" not in teach["doubt"]
+    # put back: it's a win after all
+    otherwins.set_verdict(con, ids["<ad1@example.com>"], True)
+    assert len(otherwins.rows(con)) == 3 and otherwins.rows(con, "no") == []
+
+
+def test_nothing_from_this_sender(tmp_path):
+    con = db.connect(tmp_path / "w.db")
+    a = otherwins.parse(ad_email(), "me@gmail.example")
+    b = otherwins.parse(ad_email(mid="<ad2@example.com>", subject="Winner announcement"), "me@gmail.example")
+    otherwins.save(con, [a, b])
+    wid = con.execute("SELECT id FROM other_wins WHERE message_id LIKE '<ad1%'").fetchone()[0]
+    assert otherwins.set_verdict(con, wid, False, "not_raffle", whole_sender=True) == 1
+    assert otherwins.rows(con) == []
+    assert otherwins.blocked(con)[0][0] == "deals.example"
+    assert otherwins.parse(ad_email(mid="<ad5@example.com>", subject="Raffle results"), "me@gmail.example",
+                           otherwins.lessons(con)) is None
+    otherwins.unblock(con, "deals.example")
+    assert otherwins.blocked(con) == []
+
+
+def test_email_id():
+    assert otherwins.email_id({"message_id": "<w1@example.com>|fake@outlook.example", "inbox": "me@gmail.example"}) \
+        == "<w1@example.com>"
+    assert otherwins.email_id({"message_id": "<me@gmail.example:Hi:Tue>|x@y.example", "inbox": "me@gmail.example"}) == ""
+
+
+def test_page_not_a_win_and_full_email(tmp_path, monkeypatch):
+    app = create_app(str(tmp_path / "p.db"))
+    con = db.connect(tmp_path / "p.db")
+    otherwins.save(con, [otherwins.parse(ad_email(), "me@gmail.example"), otherwins.parse(win_email(), "me@gmail.example")])
+    con.commit()
+    wid = con.execute("SELECT id FROM other_wins WHERE domain = 'deals.example'").fetchone()[0]
+    client = app.test_client()
+    page = client.get("/raffle-wins").get_data(as_text=True)
+    assert "Not a raffle win" in page and "Show the full email" in page and '"email_id": "\\u003cad1@example.com\\u003e"' in page
+    r = client.post(f"/raffle-wins/{wid}/verdict", data={"won": "0", "reason": "not_raffle", "whole_sender": "1"},
+                    headers={"X-Requested-With": "x"})
+    assert r.get_json()["ok"]
+    page = client.get("/raffle-wins?show=no").get_data(as_text=True)
+    assert "Not wins" in page and "deals.example" in page and "Put it back" in page
+    client.post("/raffle-wins/unblock", data={"domain": "deals.example"})
+    assert otherwins.blocked(db.connect(tmp_path / "p.db")) == []

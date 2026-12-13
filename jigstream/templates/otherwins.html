@@ -34,6 +34,13 @@ dialog.rs{width:min(520px,94vw);padding:0}.rs .hd{padding:16px 18px 10px;border-
 .rmore{position:relative}.rmore>div{display:none;position:absolute;right:0;top:110%;z-index:5;min-width:210px;padding:6px;border:1px solid var(--line-2);border-radius:10px;background:var(--panel,#111)}
 .rmore.open>div{display:grid;gap:4px}.rmore>div a,.rmore>div button{text-align:left;font-size:13px;padding:6px 10px;background:none;border:0;color:inherit}
 .rmore form{margin:0}
+.s.no{color:var(--muted)}.rc.no .t{opacity:.7}
+.rs .no-pick{display:grid;gap:6px;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.rs .no-pick label{display:flex;gap:8px;align-items:flex-start;margin:0;font-weight:400}.rs .no-pick label input{margin:2px 0 0}
+.rs .no-pick[hidden]{display:none}.rs .no-pick b{font-size:13px}.rs .no-pick .ft{padding:4px 0 0}
+.rs .full{white-space:pre-wrap;word-break:break-word;font:12px/1.5 inherit;color:inherit;margin:8px 0 0;border-top:1px solid var(--line);padding-top:8px}
+.rblk{display:grid;gap:6px;margin:16px 0 0;font-size:13px}.rblk div{display:flex;gap:8px;align-items:center;justify-content:space-between;
+  padding:8px 12px;border:1px solid var(--line);border-radius:10px}.rblk form{margin:0}.rblk button{padding:4px 10px;font-size:12px}
 </style>
 
 <div class="rh"><h2>Other raffle wins</h2>
@@ -52,18 +59,19 @@ Rules decide first; unclear ones go to the local AI, or wait under To check. Any
 <a class="{{'on' if show == 'bought'}}" href="/raffle-wins?show=bought">Bought<b>{{counts.bought}}</b></a>
 <a class="{{'on' if show == 'missed'}}" href="/raffle-wins?show=missed">Missed<b>{{counts.missed}}</b></a>
 <a class="{{'on' if show == 'all'}}" href="/raffle-wins">All<b>{{total}}</b></a>
+{% if counts.no or blocked %}<a class="{{'on' if show == 'no'}}" href="/raffle-wins?show=no" title="Picks you said aren't wins: tap one to put it back">Not wins<b>{{counts.no}}</b></a>{% endif %}
 </div>
 {% if not inboxes %}<p class="bad rnote">Add an inbox in <a href="/setup">Setup</a> first.</p>{% endif %}
 {% if state.running %}<p id="rw-run" class="muted rnote">Reading {{state.inbox or "your inboxes"}}…</p>{% elif state.done %}<p class="muted rnote">{{state.done}}</p>{% endif %}
 {% for p in state.problems %}<p class="bad rnote">{{p}}</p>{% endfor %}
-{% if not groups %}<p class="muted">{{ 'No wins yet. Press Scan to read your inboxes.' if not total else 'Nothing here.' }}</p>{% endif %}
+{% if not groups %}<p class="muted">{{ 'No wins yet. Press Scan to read your inboxes.' if not total and show != 'no' else 'Nothing here.' }}</p>{% endif %}
 
 {% macro when(w) -%}
   {%- if w.status == 'due' and w.deadline %}<span class="d timer" data-public data-left="{{w.deadline}}"></span>
   {%- elif w.status == 'missed' %}<span class="d" data-public>Ended {{ w.deadline[5:10]|replace('-', '/') if w.deadline else '' }}</span>
   {%- else %}<span class="d" data-public>Won {{ w.received[5:10]|replace('-', '/') if w.received else '' }}</span>{% endif %}
 {%- endmacro %}
-{% set words = {'due': 'To buy', 'open': 'To buy', 'bought': 'Bought', 'missed': 'Missed', 'check': 'To check'} %}
+{% set words = {'due': 'To buy', 'open': 'To buy', 'bought': 'Bought', 'missed': 'Missed', 'check': 'To check', 'no': 'Not a win'} %}
 
 {% for store, prods in groups %}
 <div class="ost"><button type="button" data-store="{{store}}" data-public title="Rename this store">{{store}}</button>
@@ -78,6 +86,10 @@ Rules decide first; unclear ones go to the local AI, or wait under To check. Any
 </details>{% endfor %}</div>
 {% endfor %}
 
+{% if show == 'no' and blocked %}<div class="rblk"><span class="muted">Senders you said never send raffle wins (skipped by every scan):</span>
+{% for domain, store, reason in blocked %}<div><span><b data-public>{{store}}</b> <span class="muted" data-public>{{domain}}</span></span>
+  <form method="post" action="/raffle-wins/unblock"><input type="hidden" name="domain" value="{{domain}}"><button class="ghost">Read again</button></form></div>{% endfor %}</div>{% endif %}
+
 <dialog class="rs" id="rs">
   <div class="hd"><h3 id="rs-product" data-public></h3><span id="rs-status"></span> <span class="d" id="rs-left" data-public></span></div>
   <div class="bd">
@@ -89,7 +101,14 @@ Rules decide first; unclear ones go to the local AI, or wait under To check. Any
       <dt>Order</dt><dd id="rs-order" data-public></dd>
       <dt>Why</dt><dd id="rs-why" data-public></dd>
     </dl>
-    <details><summary>The email</summary><dl><dt>From</dt><dd id="rs-from"></dd><dt>Subject</dt><dd id="rs-subject"></dd><dt>Inbox</dt><dd id="rs-inbox"></dd></dl><pre id="rs-snippet"></pre></details>
+    <details id="rs-mail"><summary>The email</summary><dl><dt>From</dt><dd id="rs-from"></dd><dt>Subject</dt><dd id="rs-subject"></dd><dt>Inbox</dt><dd id="rs-inbox"></dd></dl>
+      <pre id="rs-snippet"></pre>
+      <button type="button" class="ghost" id="rs-full-btn">Show the full email</button><pre class="full" id="rs-full" hidden></pre></details>
+    <div class="no-pick" id="rs-no" hidden><b>Why isn't it a win?</b>
+      {% for key, label in not_win.items() %}<label><input type="radio" name="rs-reason" value="{{key}}" {{'checked' if loop.first}}> {{label}}</label>{% endfor %}
+      <label><input type="checkbox" id="rs-whole"> <span>Nothing from <b id="rs-sender-name"></b> is a raffle win: remove all of its picks and skip it from now on</span></label>
+      <p class="muted" style="margin:0;font-size:12px">It's removed now, and the next scan skips this kind of email from this sender. The local AI learns from it too.</p>
+      <div class="ft"><button type="button" class="ghost" id="rs-no-cancel">Cancel</button><button type="button" id="rs-no-go">Remove it</button></div></div>
     <details id="rs-fix"><summary>Fix store, product or deadline</summary>
       <label>Store (used for every email from this sender)<input type="text" id="rs-store-in"></label>
       <label>Product<input type="text" id="rs-product-in"></label>
@@ -97,7 +116,7 @@ Rules decide first; unclear ones go to the local AI, or wait under To check. Any
     </details>
   </div>
   <div class="ft">
-    <button type="button" class="ghost" id="rs-notwin">Not a win</button>
+    <button type="button" class="ghost" id="rs-notwin">Not a raffle win…</button>
     <button type="button" class="ghost" id="rs-win">It's a win</button>
     <button type="button" class="ghost" id="rs-bought"></button>
     <button type="button" class="ghost" id="rs-close">Close</button>
@@ -138,13 +157,23 @@ Rules decide first; unclear ones go to the local AI, or wait under To check. Any
     set("rs-order", w.order_id ? "Order " + (w.order_number || "found") + (w.order_status ? " · " + w.order_status.replace(/_/g, " ") : "") : "No order yet");
     set("rs-why", w.why); set("rs-from", w.sender + (w.domain ? " (" + w.domain + ")" : "")); set("rs-subject", w.subject); set("rs-inbox", w.inbox);
     document.getElementById("rs-snippet").textContent = w.snippet || "";
+    var full = document.getElementById("rs-full"), fb = document.getElementById("rs-full-btn");
+    full.hidden = true; full.textContent = ""; fb.textContent = "Show the full email"; document.getElementById("rs-snippet").hidden = false;
+    fb.style.display = w.email_id ? "" : "none";
+    document.getElementById("rs-mail").open = false;
+    document.getElementById("rs-no").hidden = true;
+    document.getElementById("rs-whole").checked = false;
+    set("rs-sender-name", w.store + (w.domain ? " (" + w.domain + ")" : ""));
+    document.getElementById("rs-notwin").style.display = w.status === "no" ? "none" : "";
     document.getElementById("rs-store-in").value = w.store || "";
     document.getElementById("rs-product-in").value = w.product || "";
     document.getElementById("rs-deadline-in").value = w.deadline_text || "";
     document.getElementById("rs-fix").open = !w.product;
-    document.getElementById("rs-win").style.display = w.verdict === "check" ? "" : "none";
+    var wb = document.getElementById("rs-win");
+    wb.style.display = (w.verdict === "check" || w.status === "no") ? "" : "none";
+    wb.textContent = w.status === "no" ? "Put it back: it's a win" : "It's a win";
     var b = document.getElementById("rs-bought"), auto = w.status === "bought" && !w.bought;
-    b.style.display = w.verdict === "check" ? "none" : "";
+    b.style.display = (w.verdict === "check" || w.status === "no") ? "none" : "";
     b.textContent = auto ? "Bought (from its order)" : w.bought ? "Mark not bought" : "Mark bought"; b.disabled = auto;
     document.getElementById("rs-save").style.display = "none";
     dlg.showModal();
@@ -155,7 +184,29 @@ Rules decide first; unclear ones go to the local AI, or wait under To check. Any
   document.getElementById("rs-close").onclick = function(){ dlg.close(); };
   document.getElementById("rs-bought").onclick = function(){ post("/raffle-wins/" + cur.id + "/bought", {bought: cur.bought ? "0" : "1"}).then(function(){ location.reload(); }); };
   document.getElementById("rs-win").onclick = function(){ post("/raffle-wins/" + cur.id + "/verdict", {won: "1"}).then(function(){ location.reload(); }); };
-  document.getElementById("rs-notwin").onclick = function(){ post("/raffle-wins/" + cur.id + "/verdict", {won: "0"}).then(function(){ location.reload(); }); };
+  document.getElementById("rs-notwin").onclick = function(){
+    var box = document.getElementById("rs-no"); box.hidden = !box.hidden;
+    if (!box.hidden) box.scrollIntoView({block: "nearest"});
+  };
+  document.getElementById("rs-no-cancel").onclick = function(){ document.getElementById("rs-no").hidden = true; };
+  document.getElementById("rs-no-go").onclick = function(){
+    var r = dlg.querySelector("input[name=rs-reason]:checked");
+    this.disabled = true; this.textContent = "Removing…";
+    post("/raffle-wins/" + cur.id + "/verdict", {won: "0", reason: r ? r.value : "other",
+         whole_sender: document.getElementById("rs-whole").checked ? "1" : "0"}).then(function(){ location.reload(); });
+  };
+  document.getElementById("rs-full-btn").onclick = function(){
+    var full = document.getElementById("rs-full"), fb = this;
+    var snip = document.getElementById("rs-snippet");
+    if (!full.hidden) { full.hidden = true; snip.hidden = false; fb.textContent = "Show the full email"; return; }
+    full.hidden = false; snip.hidden = true; fb.textContent = "Hide the full email";
+    if (full.dataset.for === String(cur.id) && full.textContent) return;
+    full.dataset.for = cur.id; full.textContent = "Loading the email from " + (cur.inbox || "your inbox") + "…";
+    fetch("/inbox/view?account=" + encodeURIComponent(cur.inbox) + "&id=" + encodeURIComponent(cur.email_id))
+      .then(function(r){ return r.json(); }).then(function(m){
+        full.textContent = m.error ? m.error : (m.subject || "") + "\nFrom: " + (m.sender || "") + "\n" + (m.date || "") + "\n\n" + (m.body || "");
+      }).catch(function(){ full.textContent = "Couldn't load that email. Is the inbox still in Setup?"; });
+  };
   var save = document.getElementById("rs-save");
   ["rs-store-in", "rs-product-in", "rs-deadline-in"].forEach(function(id){ document.getElementById(id).oninput = function(){ save.style.display = ""; }; });
   save.onclick = function(){
