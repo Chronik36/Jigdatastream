@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -1282,39 +1283,89 @@ def create_app(db_path=None):
 
     @app.post("/setup/inbox/microsoft")
     def microsoft_start():
-        """Sign in with Microsoft (Outlook.com, Hotmail, Microsoft 365): show a code to type at microsoft.com/link."""
+        """Sign in with Microsoft (Outlook.com, Hotmail, Microsoft 365). In BotTrack's own window Microsoft's page opens
+        in the normal browser and comes back here by itself; from a phone (or "Use a code instead") it shows a code
+        to type at microsoft.com/link. The address is optional: it comes from the account that signs in."""
+        from .mobile import from_this_mac
         address = request.form.get("address", "").strip()
-        if "@" not in address:
-            flash("Enter the Outlook or Hotmail address first.")
-            return redirect(url_for("setup"))
         try:
+            if from_this_mac() and request.form.get("way") != "code":
+                port = request.host.rsplit(":", 1)[-1] if ":" in request.host else "80"
+                started = msauth.browser_start(port, address)
+                opened = False
+                if app.config.get("OPEN_BROWSER"):
+                    import webbrowser
+                    opened = webbrowser.open(started["url"])
+                return render_template("inbox_microsoft.html", address=address, browser=started, opened=opened)
             started = msauth.start(address)
         except RuntimeError as e:
             flash(str(e))
-            return redirect(url_for("setup"))
+            return redirect(url_for("setup") + "#inboxes")
         return render_template("inbox_microsoft.html", address=address, s=started)
 
-    @app.post("/setup/inbox/microsoft/poll")
-    def microsoft_poll():
-        device = request.form.get("device", "")
-        address = msauth.address_for(device)
-        try:
-            state = msauth.poll(device)
-        except RuntimeError as e:
-            return jsonify(state="failed", error=str(e))
-        if state != "done":
-            return jsonify(state=state)
+    def _microsoft_inbox(address):
+        """Open the mailbox with the new sign-in and keep it; returns a problem to show, or None."""
         config = Config.from_env()
         server = mailserver.server_for(config, address)
         server = server if server.provider == "outlook" else mailserver.PRESETS["outlook"]
         error = check_login(config, address, mailserver.OAUTH_MICROSOFT, server)
         if error:
             msauth.forget(address)
-            return jsonify(state="failed", error=f"Signed in, but the mailbox didn't open: {error}")
+            return f"Signed in, but the mailbox didn't open: {error}"
         _keep_inbox(config, address, mailserver.OAUTH_MICROSOFT, server)
-        flash(f"Added {address} with Microsoft sign-in. The first sync reads the last year of mail.")
         start_sync()
+        return None
+
+    @app.get(msauth.REDIRECT_PATH)
+    def microsoft_done():
+        """Microsoft sends the browser back here after the person allows mail access."""
+        state = request.args.get("state", "")
+        try:
+            address = msauth.browser_finish(state, request.args.get("code", ""),
+                                            request.args.get("error", "") or request.args.get("error_subcode", ""))
+        except RuntimeError as e:
+            return render_template("inbox_microsoft_done.html", error=str(e))
+        error = _microsoft_inbox(address)
+        msauth.browser_set(state, {"state": "failed", "error": error} if error else {"state": "done", "address": address})
+        if not error:
+            logger.info("inbox added with Microsoft sign-in (browser)")
+        return render_template("inbox_microsoft_done.html", error=error, address=address)
+
+    @app.post("/setup/inbox/microsoft/check")
+    def microsoft_check():
+        result = msauth.browser_result(request.form.get("state", ""))
+        if not result or result["state"] == "signed_in":
+            return jsonify(state="waiting")
+        if result["state"] == "done":
+            flash(f"Added {result['address']} with Microsoft sign-in. The first sync reads the last year of mail.")
+            return jsonify(state="done", next=url_for("orders"))
+        return jsonify(state="failed", error=result.get("error", "Sign-in failed."))
+
+    @app.post("/setup/inbox/microsoft/poll")
+    def microsoft_poll():
+        device = request.form.get("device", "")
+        try:
+            state = msauth.poll(device)
+        except RuntimeError as e:
+            return jsonify(state="failed", error=str(e))
+        if state != "done":
+            return jsonify(state=state)
+        address = msauth.address_for(device)
+        error = _microsoft_inbox(address)
+        if error:
+            return jsonify(state="failed", error=error)
+        flash(f"Added {address} with Microsoft sign-in. The first sync reads the last year of mail.")
         return jsonify(state="done", next=url_for("orders"))
+
+    @app.post("/setup/microsoft-app")
+    def set_microsoft_app():
+        value = request.form.get("client_id", "").strip()
+        if value and not re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", value):
+            flash("That isn't an Application (client) ID. It looks like 1a2b3c4d-1234-5678-9abc-1234567890ab.")
+        else:
+            save_env({"MS_CLIENT_ID": value})
+            flash("Sign in with Microsoft is ready." if value else "Microsoft app ID removed.")
+        return redirect(url_for("setup") + "#inboxes")
 
     @app.post("/setup/inbox/remove")
     def remove_inbox():
