@@ -1,0 +1,55 @@
+{% extends "base.html" %}{% block body %}
+<style>
+.qa{max-width:520px;margin:0 auto}
+.qtabs{display:flex;gap:8px;margin-bottom:14px}.qtabs a{flex:1;text-align:center;padding:10px;border-radius:12px;border:1px solid var(--line-2);color:var(--muted);font-weight:600}
+.qtabs a.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.qa form{display:flex;flex-direction:column;gap:14px}
+.qa .amt{font-size:34px;font-weight:700;text-align:center;padding:12px;margin:0;width:100%}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips label{margin:0}
+.chips input{position:absolute;opacity:0;width:0;height:0}
+.chips span{display:inline-block;padding:9px 14px;border-radius:999px;border:1px solid var(--line-2);color:var(--text);cursor:pointer}
+.chips input:checked+span{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.qa .lbl{font-size:12px;color:var(--muted);margin-bottom:-6px}
+.qa input:not([type=radio]){width:100%;margin:0}
+.qa button.go{width:100%;justify-content:center;padding:14px;font-size:16px}
+.qa details summary{color:var(--muted);font-size:13px;cursor:pointer}
+</style>
+<div class="qa">
+<div class="phead"><h2>Quick add</h2><a href="/books" class="muted">Books</a></div>
+<div class="qtabs"><a href="/books/quick" class="{{'on' if mode != 'charge'}}">Cash sale</a><a href="/books/quick?mode=charge" class="{{'on' if mode == 'charge'}}">Charge</a></div>
+{% if mode != "charge" %}
+<form method="post" action="/books/quick/sale">
+<input name="amount" class="amt" inputmode="decimal" placeholder="$0" required autofocus aria-label="What they paid">
+<div class="lbl">Paid with</div>
+<div class="chips">{% for p in paid_with %}<label><input type="radio" name="paid_with" value="{{p}}"{{" checked" if loop.first}}><span>{{p}}</span></label>{% endfor %}</div>
+<div class="lbl">Buyer</div>
+<div class="chips">{% for b in buyers %}<label><input type="radio" name="buyer" value="{{b}}"><span>{{b}}</span></label>{% endfor %}</div>
+<input name="buyer_new" placeholder="{{'Someone else' if buyers else 'Who bought it (optional)'}}" autocomplete="off">
+<details><summary>What and when (optional)</summary>
+<input name="item" placeholder="What they bought" style="margin-top:8px"><input type="date" name="date" value="{{today}}" style="margin-top:8px"></details>
+<button class="go">Save sale</button>
+</form>
+{% else %}
+<form method="post" action="/books/quick/charge">
+<input name="amount" class="amt" inputmode="decimal" placeholder="$0" required autofocus aria-label="Amount charged">
+<div class="lbl">Who you paid</div>
+<div class="chips">{% for v in vendors[:8] %}<label><input type="radio" name="vendor" value="{{v}}"><span>{{v}}</span></label>{% endfor %}</div>
+<input name="vendor" id="qvendor" placeholder="{{'Someone else' if vendors else 'Store or service'}}" autocomplete="off">
+<div class="lbl">What for</div>
+<div class="chips">{% for k, label in categories %}<label><input type="radio" name="category" value="{{k}}"{{" checked" if k == "other"}}><span>{{label}}</span></label>{% endfor %}</div>
+<details><summary>Note and date (optional)</summary>
+<input name="note" placeholder="Note" style="margin-top:8px"><input type="date" name="date" value="{{today}}" style="margin-top:8px"></details>
+<button class="go">Save charge</button>
+<p class="muted m">Bought something to resell? Use <a href="/expenses/in-person">In person</a> so it counts as an order.</p>
+</form>
+<script>
+(() => {  // a typed name wins over a picked chip, and picking a chip clears the typed name
+  const typed = document.getElementById('qvendor'), chips = document.querySelectorAll('input[type=radio][name=vendor]');
+  typed.addEventListener('input', () => { if (typed.value) chips.forEach(c => c.checked = false); });
+  chips.forEach(c => c.addEventListener('change', () => { typed.value = ''; }));
+  typed.form.addEventListener('submit', () => { if (!typed.value) typed.disabled = true; });
+})();
+</script>
+{% endif %}
+</div>
+{% endblock %}

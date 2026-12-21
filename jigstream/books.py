@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS book_lots (
 CREATE TABLE IF NOT EXISTS book_lot_sales (
     id INTEGER PRIMARY KEY, lot_id INTEGER, sale_id INTEGER, qty INTEGER
 );
+CREATE TABLE IF NOT EXISTS book_sale_info (
+    sale_id INTEGER PRIMARY KEY, buyer TEXT, paid_with TEXT
+);
 """
 
 KINDS = ("contribution", "draw", "loan_in", "loan_repaid")
@@ -129,6 +132,24 @@ def equity_totals(con):
         out[r["kind"] if hasattr(r, "keys") else r[0]] = round((r["s"] if hasattr(r, "keys") else r[1]) or 0, 2)
     out["capital"] = round(out["contribution"] - out["draw"], 2)
     return out
+
+
+PAID_WITH = ("Cash", "Venmo", "Zelle", "PayPal", "Cash App")
+
+
+def note_sale(con, sale_id, buyer=None, paid_with=None):
+    """Who bought it and how they paid, for an in-person sale (repeat buyers become one-tap choices)."""
+    ensure(con)
+    con.execute("INSERT OR REPLACE INTO book_sale_info (sale_id, buyer, paid_with) VALUES (?,?,?)",
+                (sale_id, (buyer or "").strip()[:60] or None, paid_with))
+    con.commit()
+
+
+def recent_buyers(con, limit=8):
+    """Your most frequent in-person buyers, most frequent first."""
+    ensure(con)
+    return [r[0] for r in con.execute("SELECT buyer FROM book_sale_info WHERE buyer IS NOT NULL"
+                                      " GROUP BY buyer ORDER BY COUNT(*) DESC, MAX(sale_id) DESC LIMIT ?", (limit,))]
 
 
 def add_lot(con, item, qty, unit_cost, bought=None, note=""):

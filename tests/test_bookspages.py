@@ -42,3 +42,21 @@ def test_bank_page_shows_the_books_suggestion(tmp_path):
     bank.auto_match(c)
     page = client.get("/bank").get_data(as_text=True)
     assert "Looks like your own money" in page and "/books#b-deposits" in page
+
+
+def test_quick_add_cash_sale_and_charge(tmp_path):
+    from jigstream import sales
+    path = str(tmp_path / "b.db")
+    client = create_app(path).test_client()
+    assert "Save sale" in client.get("/books/quick").get_data(as_text=True)
+    client.post("/books/quick/sale", data={"amount": "$45", "paid_with": "Venmo", "buyer_new": "Pat"})
+    client.post("/books/quick/sale", data={"amount": "20", "buyer": "Pat"})
+    c = db.connect(path)
+    got = [(s["platform"], s["money_in"], s["source"]) for s in sales.rows(c)]
+    assert sorted(got) == [("Cash", 20.0, "in_person"), ("Venmo", 45.0, "in_person")]
+    assert books.recent_buyers(c) == ["Pat"]
+    assert ">Pat<" in client.get("/books/quick").get_data(as_text=True)  # a repeat buyer is one tap now
+    client.post("/books/quick/charge", data={"amount": "12.50", "vendor": "ProxyCo", "category": "proxy"})
+    e = c.execute("SELECT vendor, category, amount FROM expenses").fetchone()
+    assert tuple(e) == ("ProxyCo", "proxy", 12.5)
+    assert "ProxyCo" in client.get("/books/quick?mode=charge").get_data(as_text=True)

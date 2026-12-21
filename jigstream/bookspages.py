@@ -88,6 +88,59 @@ def decide_deposit(tx_id):
     return redirect("/books")
 
 
+# ---------- Quick add: a cash sale or a charge in a few taps, made for the phone ----------
+
+QUICK_CATEGORIES = [("proxy", "Proxies"), ("bot", "Bots"), ("cook_group", "Cook group"), ("server", "Servers"),
+                    ("shipping", "Shipping"), ("supplies", "Supplies"), ("other", "Other")]
+
+
+@pages.get("/books/quick")
+def quick_page():
+    from .expensepages import STORES
+    c = _con()
+    vendors = [r[0] for r in c.execute("SELECT vendor FROM expenses WHERE vendor IS NOT NULL AND vendor != ''"
+                                       " GROUP BY vendor ORDER BY MAX(date) DESC LIMIT 12")]
+    return render_template("books_quick.html", buyers=books.recent_buyers(c), paid_with=books.PAID_WITH,
+                           categories=QUICK_CATEGORIES, vendors=vendors, stores=STORES, today=date.today().isoformat(),
+                           mode=request.args.get("mode", "sale"))
+
+
+@pages.post("/books/quick/sale")
+def quick_sale():
+    amount = _amount("amount")
+    if amount is None or amount <= 0:
+        flash("Enter what they paid.")
+        return redirect("/books/quick")
+    paid = request.form.get("paid_with") if request.form.get("paid_with") in books.PAID_WITH else "Cash"
+    buyer = (request.form.get("buyer_new") or request.form.get("buyer") or "").strip()
+    c = _con()
+    sid = sales.add(c, {"platform": paid, "item": (request.form.get("item") or "").strip() or None,
+                        "sale_price": amount, "fees": 0, "payout": amount,
+                        "date": request.form.get("date") or date.today().isoformat()}, "in_person")
+    books.note_sale(c, sid, buyer, paid)
+    current_app.logger.info("quick cash sale added")
+    flash(f"Saved a {amount:,.2f} {paid.lower()} sale" + (f" to {buyer}." if buyer else "."))
+    return redirect("/books/quick")
+
+
+@pages.post("/books/quick/charge")
+def quick_charge():
+    from .orderstore import Store
+    amount, vendor = _amount("amount"), (request.form.get("vendor") or "").strip()
+    if amount is None or not vendor:
+        flash("Enter who you paid and how much.")
+        return redirect("/books/quick?mode=charge")
+    cat = request.form.get("category")
+    c = _con()
+    Store(c).add_expense({"vendor": vendor, "category": cat if cat in dict(QUICK_CATEGORIES) else "other",
+                          "description": (request.form.get("note") or "").strip(), "amount": amount, "currency": "USD",
+                          "date": request.form.get("date") or date.today().isoformat(), "billing_period": None})
+    bank.auto_match(c)
+    current_app.logger.info("quick charge added")
+    flash(f"Saved {vendor}.")
+    return redirect("/books/quick?mode=charge")
+
+
 @pages.get("/books/export.xlsx")
 def export_xlsx():
     from flask import Response
