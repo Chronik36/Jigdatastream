@@ -105,7 +105,7 @@ of the page. On a narrow window the sidebar hides behind the <b>☰</b> menu but
   "Expenses: what you spend on botting (proxies, bots, groups, servers).",
   "Bank: which order or receipt each card charge paid for.",
   "Training: teach the AI any task, including how it reads your emails.",
-  "Drops: every checkout your bots reported, by site and drop date, with which proxies and profiles check out.",
+  "Drops: every checkout your bots reported, by site and drop date, with which proxies and addresses check out.",
   "Profiles: your bot profiles, groups, Mass Distribute and export.",
   "Cards: your payment cards, stored encrypted.",
   "Emails: lists of email addresses to hand out to profiles.",
@@ -178,7 +178,7 @@ one. If the carrier isn't known, it opens a free page that works out the carrier
 <p>The <b>Ship to</b> column is the address from the email, and <b>Inbox</b> shows which of your inboxes the order came from.</p>
 <h4 id="for-others">Orders that aren't yours</h4>
 <p>Checked an order out for someone else? Pick <b>Not my order (someone else's)</b> in any status picker: tap the status on
-Orders, Shipping, Profile orders or an order's sheet, or use <b>Correct it</b> on a Drops checkout and <b>Not my win</b> on a
+Orders, Shipping or an order's sheet, or use <b>Correct it</b> on a Drops checkout and <b>Not my win</b> on a
 raffle win (its order follows). It stays listed with a small <b>Not mine</b> tag, but your spend, order counts, drop-day totals,
 checkout numbers, Dashboard, Profit goal and market value leave it out. The <b>Not mine</b> card on Orders lists them, and
 <b>My order</b> in the same picker puts one back. On the order sheet, <b>Not my order</b> also lets you type who it was for.</p>
@@ -329,8 +329,8 @@ imported on <a href="#imports">Imports</a>.</p>
   "Status: green for success, red for anything else.",
   "Reason: why a checkout didn't go through, when the bot said."]) }}
 <p>The <b>Email / history</b> column shows what your order emails say about each successful checkout, such as Cancelled or Delivered.
-For a decline it shows what happened before on the same profile or account email: how many times it checked out (and how many of
-those stuck or got cancelled), how many order emails it has, and earlier declines. "Never checked out on this profile/email before"
+For a decline it shows what happened before on the same account email: how many times it checked out (and how many of
+those stuck or got cancelled), how many order emails it has, and earlier declines. "Never checked out on this email before"
 is worth a look.</p>
 <p><b>Hayha:</b> Hayha titles its declines "Successful Checkout!" too. BotTrack reads Hayha webhooks by their color instead (green is
 a success, red a decline), and a <b>Cancel Reason</b> field always counts as a decline, with that reason shown.</p>
@@ -344,7 +344,7 @@ checkout against your order emails and bank refunds, and lists the ones that stu
 <ul>
 <li>A checkout is matched to an order email by its order number. When the webhook has no order number, it's matched to an order
 from the same site within a few days of the checkout, sent to the account email the bot used (the email's To address). Failing
-that, an order matched to the same profile.</li>
+that, an order from the same profile.</li>
 <li><b>Order email, no cancel</b>: the order was confirmed, shipped or delivered by email.</li>
 <li><b>No email found</b>: no order email matched yet. Sync your inboxes first; if it still shows here, the emails may have gone
 to an inbox you haven't added, or the webhook's site or profile doesn't match the email.</li>
@@ -361,8 +361,8 @@ cancelled. If the profile's card and the bank account both show their last 4 dig
 <p>Everything about your checkouts is on this page, in three tabs: <b>By date</b>, <b>Stuck &amp; cancelled</b> (see <a href="#stuck">Stuck</a>)
 and <b>Every webhook</b> (see <a href="#checkouts">Checkouts</a>).</p>
 <p><b>By date</b> lists each retail site with its drop dates. Click a date to see that drop's checkouts, sorted by proxy group, proxy
-and profile (or by profile first, with the Sort buttons). The proxy group and proxy come from the webhook's <b>Proxy Group</b> and
-<b>Proxy</b> fields. Above the list, click a proxy group, proxy, profile or address to see only its checkouts. Addresses are grouped by
+and address (or by address first, with the Sort buttons). The proxy group and proxy come from the webhook's <b>Proxy Group</b> and
+<b>Proxy</b> fields. Above the list, click a proxy group, proxy or address to see only its checkouts. Addresses are grouped by
 the street under the jig: the house number and street, without Apt/Suite/Unit/# or letters put in front of the number, so
 "XJ 123 Main Street Apt 4" and "123 Main St #7" count as one address. The address comes from the checkout's profile, or from
 its order email when the profile isn't saved in BotTrack (click it again in the
@@ -380,17 +380,16 @@ cancelled. Valor sends "Order Still Good ✅" (green) or "Order Canceled! (reaso
 account email), and doesn't count it as another checkout. A cancel from the bot always counts; the bot saying good counts unless an
 email or refund cancelled it.</p>
 <p>If a result is wrong, use the <b>Correct it</b> menu next to it: Good, Bad (cancelled) or Not an order. The same menu is on
-Stuck, Every webhook and each profile's and address's checkouts. Not an order (a test or a duplicate webhook) is left out of
+Stuck, Every webhook and each address's checkouts. Not an order (a test or a duplicate webhook) is left out of
 every count. Your choice sticks across syncs, and
 "Back to auto" undoes it. When the checkout has an order email that said otherwise, the order is corrected too and its emails
 become training examples, the same as correcting an order on the Orders page. A cancel email or refund that arrives after you
 marked a checkout good still turns it red.</p>
-<p>The tables under the dates rank proxy groups, proxies, profiles and the best proxy + profile pairs by <b>real</b> checkouts
+<p>The tables under the dates rank proxy groups, proxies and addresses by <b>real</b> checkouts
 (good + unsure). <b>Rate</b> is real checkouts out of every webhook, declines included. Proxy logins and passwords are never shown,
 only the host and port.</p>
 <p>Click any address to open its <b>Address</b> page: every profile that ships there, whatever the jig, the checkouts sent there,
-the full addresses used and the order emails that shipped there. From there, click a profile to see its orders and checkouts,
-and its address to come back. Profile names on Stuck, Every webhook and Orders open the profile the same way.</p>
+the full addresses used and the order emails that shipped there. From there, click a profile to edit it.</p>
 </section>
 
 <section id="card-check" data-title="Card check">

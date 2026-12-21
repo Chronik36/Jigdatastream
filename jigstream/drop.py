@@ -1,6 +1,6 @@
-"""Drop results: which proxies and profiles really check out.
+"""Drop results: which proxies and addresses really check out.
 
-Every checkout webhook is grouped by retail site, then by the day of the drop, with its proxy group, proxy and profile.
+Every checkout webhook is grouped by retail site, then by the day of the drop, with its proxy group, proxy and address.
 Only real checkouts count as wins: a decline (a red Hayha embed, or any "Cancel Reason") never does, and neither does a
 success that a cancel email or a bank refund caught later (the Stuck matching in stuck.py). So the results are only as
 good as the cancel detection: a cancel that never reached a synced inbox still counts as a win.
@@ -156,14 +156,10 @@ def full_addresses(items):
     used = {}
     for c in items:
         if c.get("address_full") and c["outcome"] != "not_order":
-            u = used.setdefault(c["address_full"].upper(), {"full": c["address_full"], "tries": 0, "real": 0,
-                                                             "profiles": set()})
+            u = used.setdefault(c["address_full"].upper(), {"full": c["address_full"], "tries": 0, "real": 0})
             u["tries"] += 1
             u["real"] += c["outcome"] in ("confirmed", "no_email")
-            if c["profile"]:
-                u["profiles"].add(c["profile"])
-    return sorted(({**u, "profiles": sorted(u["profiles"])} for u in used.values()),
-                  key=lambda u: (-u["tries"], u["full"]))
+    return sorted(used.values(), key=lambda u: (-u["tries"], u["full"]))
 
 
 def rows(con, matched=None, links=None):
@@ -307,15 +303,14 @@ def tally(items):
     return t
 
 
-SORTS = {"proxy": lambda c: (c["proxy_group"].lower() or "~", c["proxy"] or "~", (c["profile"] or "~").lower()),
-         "profile": lambda c: ((c["profile"] or "~").lower(), c["proxy_group"].lower() or "~", c["proxy"] or "~"),
-         "address": lambda c: (c["address"] or "~", (c["profile"] or "~").lower(), c["proxy_group"].lower() or "~")}
+SORTS = {"proxy": lambda c: (c["proxy_group"].lower() or "~", c["proxy"] or "~", c["address"] or "~"),
+         "address": lambda c: (c["address"] or "~", c["proxy_group"].lower() or "~", c["proxy"] or "~")}
 OUTCOMES = ("confirmed", "no_email", "cancelled", "decline")
 RANK = {"confirmed": 0, "no_email": 1, "cancelled": 2, "decline": 3, "failure": 4, "not_order": 5}
 
 
 def leaderboard(items, key):
-    """Groups by key (proxy group, proxy, profile, or proxy group + profile), most real checkouts first."""
+    """Groups by key (proxy group, proxy or address), most real checkouts first."""
     groups = {}
     for c in items:
         groups.setdefault(key(c), []).append(c)
@@ -335,8 +330,8 @@ def site_name(names):
 
 
 def drops(items, sort="proxy", cards=None):
-    """Site -> day -> checkouts, newest day first; each drop's checkouts sorted by proxy or by profile, with
-    real checkouts first inside each proxy/profile."""
+    """Site -> day -> checkouts, newest day first; each drop's checkouts sorted by proxy or by address, with
+    real checkouts first inside each proxy/address."""
     sites = {}
     for c in items:
         key = stuck.site_key(c["site"]) or "unknown"
@@ -360,12 +355,12 @@ def drops(items, sort="proxy", cards=None):
 
 # The groups a drop's checkouts can be looked at by; the name of each is what the leaderboards show.
 GROUPS = {"group": lambda c: c["proxy_group"] or "No group", "proxy": lambda c: c["proxy"] or "No proxy",
-          "profile": lambda c: c["profile"] or "No profile", "address": lambda c: c["address"] or "No address"}
+          "address": lambda c: c["address"] or "No address"}
 
 
 def report(con, site=None, sort="proxy", day=None, by=None, name=None, base=None, only=None):
     """Totals, leaderboards and drops for every checkout, or one site's, one drop day's, and/or one proxy group's,
-    proxy's or profile's (by + name). With base addresses set up, the page opens on the checkouts per base address
+    proxy's or address's (by + name). With base addresses set up, the page opens on the checkouts per base address
     (base_overview) and base picks one ("none": the unmatched, "all": every one). only= one outcome's checkouts
     (confirmed, no_email, cancelled, decline), as the cards at the top open them; the totals stay whole."""
     from . import bases
@@ -403,11 +398,8 @@ def report(con, site=None, sort="proxy", day=None, by=None, name=None, base=None
         "tally": totals,
         "groups": leaderboard(items, GROUPS["group"]),
         "proxies": leaderboard(items, GROUPS["proxy"]),
-        "profiles": leaderboard(items, GROUPS["profile"]),
         "addresses": leaderboard(items, GROUPS["address"]),
         "full_addresses": full_addresses(items) if by == "address" else [],
-        "combos": [t for t in leaderboard(items, lambda c: f"{c['proxy_group'] or c['proxy'] or 'No proxy'} + "
-                                                         f"{c['profile'] or 'No profile'}") if t["real"]][:10],
         "drops": drops(items, sort, cards),
         "base_overview": base_overview,
         "place": place,

@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 from flask import Blueprint, current_app, render_template, request
 
-from . import bases, carriers, db, profilematch
+from . import bases, carriers, db
 from .config import Config
 from .orderstore import Store
 
@@ -90,35 +90,20 @@ def lanes(orders, today=None):
 
 
 def base_details(con, res, base_id):
-    """The picked base: its name, the profiles that ship there and how their checkouts went."""
+    """The picked base: its name and how the checkouts sent there went."""
     from .drop import rows, tally
     b = res.by_id.get(base_id) or {"id": "none", "name": "Not matched to a base", "full": ""}
-    names = sorted((n for n in res.homes if res.of_profile(n) == base_id), key=str.lower)
     try:
         here = [c for c in rows(con) if res.of_checkout(c) == base_id]
     except Exception:
         here = []
-    per = {}
-    for c in here:
-        if c["profile"]:
-            per.setdefault(c["profile"], []).append(c)
-    groups = {r["name"]: r["group_name"] or "No group" for r in con.execute("SELECT name, group_name FROM profiles")}
-    profiles = [{"name": n, "tally": tally(per.get(n, []))} for n in names]
-    profiles += [{"name": n, "tally": tally(cs)} for n, cs in per.items() if n not in names]
-    by_group = {}
-    for p in profiles:  # picked by group, then profile: bots make hundreds of profiles
-        p["group"] = groups.get(p["name"], "No group")
-        by_group.setdefault(p["group"], []).append({"name": p["name"], "real": p["tally"]["real"],
-                                                    "tries": p["tally"]["tries"]})
-    return {"id": b["id"], "name": b["name"], "full": b["full"], "profiles": profiles, "tally": tally(here),
-            "groups": dict(sorted(by_group.items(), key=lambda g: g[0].lower()))}
+    return {"id": b["id"], "name": b["name"], "full": b["full"], "tally": tally(here)}
 
 
 @bp.get("/tracking")
 def page():
     from .app import STATUS_CHOICES
     store = Store(db.connect(current_app.config.get("DB_PATH")))
-    profilematch.match_orders(store.db)
     orders = store.orders()
     by_lane = lanes(orders)
     shop = request.args.get("store", "")

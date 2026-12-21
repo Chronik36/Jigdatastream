@@ -1,9 +1,9 @@
-"""Match email orders to saved bot profiles.
+"""Address and email helpers, and the behind-the-scenes link from order emails to saved bot profiles.
 
-An order is matched on the shipping address, the name on it and the email it was sent to. Several
-profiles often share an address or a name, so all three are scored together and the best one wins;
-when two profiles score the same the order is left for you to pick on the Orders page. A checkout
-from a bot's Discord webhook with the same order number settles it outright.
+Profiles are only entered, edited, imported and exported in the app now: no page shows which profile an order
+was on. The link is still worked out quietly because Stuck and Drops use it to pair a bot checkout that has no
+order number with its order email (same site, same profile). An order is matched on the shipping address, the
+name on it and the email it was sent to; a bot checkout with the same order number settles it outright.
 """
 import json
 import re
@@ -170,7 +170,8 @@ MATCH_FIELDS = ("order_number", "shipping_address", "shipping_name", "recipient_
 
 
 def match_orders(con):
-    """Match every order that wasn't assigned by hand. Returns how many changed."""
+    """Match every order that wasn't assigned by hand (older databases may hold hand picks). Returns how many
+    changed. Only stuck.cross_reference calls this."""
     profiles = con.execute("SELECT * FROM profiles").fetchall()
     keys = KeyIndex([_profile_key(p) for p in profiles])
     checkouts = _checkout_profiles(con, {p["name"] for p in profiles})
@@ -196,44 +197,3 @@ def match_orders(con):
     if changed:
         con.commit()
     return changed
-
-
-def set_profile(con, order_id, name):
-    """Assign an order to a profile by hand (or '' to mark it as no profile); syncs leave it alone.
-    None hands it back to automatic matching."""
-    if name is None:
-        con.execute("UPDATE tracked_orders SET profile_manual=0 WHERE id=?", (order_id,))
-    else:
-        con.execute("UPDATE tracked_orders SET profile_name=?, profile_match='set by hand', profile_candidates=NULL,"
-                    " profile_manual=1 WHERE id=?", (name or None, order_id))
-    con.commit()
-
-
-def history(con, orders):
-    """Per profile: its orders, the sites it checked out on and a count per status."""
-    out = {}
-    for p in con.execute("SELECT name, group_name, site, first_name, last_name, email, ship_address1, ship_city,"
-                         " ship_state, ship_zip FROM profiles ORDER BY name"):
-        out[p["name"]] = {"profile": dict(p), "orders": [], "sites": {}, "statuses": {}, "spend": 0.0,
-                          "checkouts": 0}
-    for o in orders:
-        h = out.get(o.get("profile_name"))
-        if not h:
-            continue
-        h["orders"].append(o)
-        site = o["retailer"] or "?"
-        h["sites"][site] = h["sites"].get(site, 0) + 1
-        status = o["shipping_status"] or "unknown"
-        h["statuses"][status] = h["statuses"].get(status, 0) + 1
-        if status not in ("cancelled", "returned", "refunded", "not_an_order"):  # only orders that stuck cost money
-            h["spend"] += o["total"] or 0
-    # Bot checkouts that never produced an email (yet) still show where the profile checked out.
-    from .profiles import resolver
-    resolve = resolver(con)
-    for r in con.execute("SELECT profile, site, COUNT(*) n FROM checkouts WHERE status='success' GROUP BY profile, site"):
-        h = out.get(resolve(r["profile"], r["site"]))
-        if h:
-            h["checkouts"] += r["n"]
-            if r["site"] and not any(r["site"].lower() in s.lower() or s.lower() in r["site"].lower() for s in h["sites"]):
-                h["sites"][r["site"]] = 0
-    return out

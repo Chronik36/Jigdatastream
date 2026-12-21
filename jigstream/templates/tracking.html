@@ -21,20 +21,7 @@
 <div class="bplace panel"><div class="thead"><div><a class="small" href="/tracking{{'?store=' ~ shop|urlencode if shop}}">‹ All base addresses</a><h3 style="margin:4px 0 0">{{place.name}}</h3>{% if place.full %}<div class="muted small" data-private>{{place.full}}</div>{% endif %}</div>
 <div class="tact"><a class="btn ghost" href="/drop?base={{place.id}}">Checkouts here ›</a>{% if place.id != "none" %}<a class="btn ghost" href="/bases">Edit bases</a>{% endif %}</div></div>
 <p class="small" style="margin:10px 0 6px">Checkouts here: <b class="ok">{{place.tally.real}} real</b> of {{place.tally.tries}} tries{% if place.tally.cancelled %} · <span class="bad">{{place.tally.cancelled}} cancelled</span>{% endif %}{% if place.tally.declines %} · {{place.tally.declines}} declined{% endif %}</p>
-{% if place.profiles %}<div class="bprofs"><label><span class="muted small">Profile group</span><select id="pgroup" aria-label="Profile group"><option value="">Pick a group… ({{place.groups|length}})</option>{% for g, ps in place.groups.items() %}<option value="{{g}}">{{g}} · {{ps|length}} profile{{'s' if ps|length != 1}}</option>{% endfor %}</select></label>
-<label><span class="muted small">Profile</span><select id="pprof" aria-label="Profile" disabled><option value="">Pick a group first</option></select></label></div>
-<script>
-(function () {
-  const groups = {{ place.groups|tojson }}, g = document.getElementById('pgroup'), p = document.getElementById('pprof');
-  g.addEventListener('change', () => {
-    const list = groups[g.value] || [];
-    p.innerHTML = '<option value="">' + (g.value ? 'Pick a profile… (' + list.length + ')' : 'Pick a group first') + '</option>';
-    list.forEach(x => { const o = document.createElement('option'); o.value = x.name; o.textContent = x.name + ' · ' + x.real + '/' + x.tries + ' real'; p.appendChild(o); });
-    p.disabled = !g.value;
-  });
-  p.addEventListener('change', () => { if (p.value) location.href = '/profile-orders?profile=' + encodeURIComponent(p.value); });
-})();
-</script>{% else %}<p class="muted small">No profiles ship here.</p>{% endif %}</div>
+</div>
 {% elif only %}<div class="thead" style="margin:18px 0 0"><div><a class="small" href="/tracking">‹ Shipping</a><h3 style="margin:4px 0 0">{{ {"ordered": "Ordered", "moving": "On the way", "out": "Out for delivery", "delivered": "Delivered", "late": "Running late"}[only] }}</h3><p class="muted small" style="margin:2px 0 0">Tap a price or status to fix it, or a card to change anything else. Every fix teaches the AI.</p></div></div>
 {% elif day and day != "all" %}<p class="small"><a href="/tracking{{'?store=' ~ shop|urlencode if shop}}">‹ All drop dates</a> · <b>{{day_label}}</b> · <a href="/orders?day={{day}}">These orders ›</a> · <a href="/review?src=day&name={{day}}">Checkouts this day ›</a></p><p class="muted small" style="margin:-6px 0 0">Tap a price or status to fix it, or a card to read its emails, fix tracking, carrier or dates, or say what an email really is. Every fix teaches the AI.</p>
 {% elif base == "all" %}<p><a class="small" href="/tracking">‹ All drop dates</a></p>{% endif %}
@@ -55,7 +42,6 @@
 {% if c.events|length > shown_events %}<button type="button" class="smore">+ {{c.events|length - shown_events}} more</button>{% endif %}</details>{% endif %}
 <div class="sfoot"><span class="num" data-edit-price="{{o.id}}" data-value="{{o.total if o.total is not none else ''}}">{{o.total|money(o.currency)}}</span>
 {% if o.order_number %}<span class="muted">#<span data-copy>{{o.order_number}}</span></span>{% endif %}
-{% if o.profile_name %}<a href="/profile-orders?profile={{o.profile_name|urlencode}}">{{o.profile_name}}</a>{% endif %}
 {% set al = o|address_label %}{% if al %}<a href="/address?name={{al|urlencode}}" data-private title="Everything at this address: {{o.shipping_address}}">{{al}}</a>{% endif %}
 {% if o.tracking_number %}<a href="{{o|track_url}}" target="_blank" rel="noopener" title="Open the carrier's tracking page">Carrier ↗</a>{% endif %}
 <a href="/review?src=order&name={{o.id}}" title="Its checkouts, card charges, emails and profile">Linked ›</a>{% if o.status_manual %}<span class="muted" title="Status set by hand">✎</span>{% endif %}</div>
@@ -125,7 +111,7 @@
 .bclanes{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:12.5px;color:var(--muted)}
 .bclanes span{display:flex;align-items:center;gap:7px}.bclanes i{width:8px;height:8px;border-radius:50%;background:var(--c)}.bclanes b{margin-left:auto;color:var(--text)}
 .bcfoot{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12.5px;align-items:center}.bcgo{margin-left:auto;color:var(--accent);font-weight:600}
-.bplace{margin:18px 0 0}.bprofs{display:flex;flex-wrap:wrap;gap:10px}.bprofs label{display:flex;flex-direction:column;gap:4px;flex:1 1 220px;min-width:0}.bprofs select{margin:0;width:100%}
+.bplace{margin:18px 0 0}
 </style>
 <script>
 document.addEventListener('click', e => {

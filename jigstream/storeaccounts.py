@@ -119,7 +119,7 @@ def save(con, site, email, pw=None, username=None, status=None, notes=None):
 
 
 def rows(con, site=None, status=None):
-    """Accounts with the profile that uses the same email, and how many orders that profile has."""
+    """Accounts with the profile that uses the same email."""
     ensure(con)
     where, args = [], []
     if site:
@@ -132,15 +132,7 @@ def rows(con, site=None, status=None):
          " (SELECT p.name FROM profiles p WHERE lower(p.email) = lower(a.email) LIMIT 1) AS profile"
          " FROM store_accounts a" + (" WHERE " + " AND ".join(where) if where else "") +
          " ORDER BY lower(a.site), lower(a.email)")
-    out = [dict(r) for r in con.execute(q, args)]
-    if out:
-        from .orderstore import Store
-        Store(con)  # profile_name on older databases
-    counts = dict(con.execute("SELECT profile_name, COUNT(*) FROM tracked_orders WHERE profile_name IS NOT NULL"
-                              " GROUP BY profile_name").fetchall()) if out else {}
-    for r in out:
-        r["orders"] = counts.get(r["profile"], 0) if r["profile"] else 0
-    return out
+    return [dict(r) for r in con.execute(q, args)]
 
 
 def sites(con):
