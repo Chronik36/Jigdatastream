@@ -11,7 +11,7 @@ On 16 GB this works for 4B models and usually 8B; 14B is too big to train. Synci
 <form method="post" action="/training/train/stop"><button class="danger">Stop</button></form></div>
 <script>setInterval(()=>fetch('/api/training').then(r=>r.json()).then(s=>{if(!s.running)return location.reload();
 document.getElementById('ftmsg').textContent=s.progress;const p=document.getElementById('ftpct');if(p&&s.iters)p.textContent=Math.floor(100*s.iter/s.iters)+'%'}),3000)</script>
-{% elif ft_here and ft.error %}<div class="banner" style="border-color:rgba(255,107,122,.45);background:rgba(255,107,122,.08)">Last training stopped: {{ft.error}}</div>
+{% elif ft_here and ft.error %}<div class="banner" style="border-color:rgba(230,122,134,.45);background:rgba(230,122,134,.08)">Last training stopped: {{ft.error}}</div>
 {% endif %}
 {% if not mlx_ok %}<p class="muted">Training needs Apple's MLX engine, which runs on Apple Silicon Macs only.</p>
 {% elif n < min_examples %}<p class="muted">Add at least {{min_examples}} examples to train ({{n}} so far). 50 or more works much better.</p>

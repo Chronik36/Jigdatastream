@@ -122,7 +122,7 @@ def history(con, n=12, today=None, width=720, height=230):
         r.update(x=round(left + i * slot + slot * .2, 1), w=round(slot * .6, 1), y=y(r["spent"]),
                  h=round(y(0) - y(r["spent"]), 1), by=y(r["budget"]) if r["budget"] else None,
                  bx1=round(left + i * slot + 3, 1), bx2=round(left + (i + 1) * slot - 3, 1),
-                 color="#ff6b7a" if r["budget"] and r["spent"] > r["budget"] else "#3dd8ef")
+                 color="#e67a86" if r["budget"] and r["spent"] > r["budget"] else "#5ec4d6")
     grid = [{"v": top * k / 4, "y": y(top * k / 4)} for k in range(5)]
     return {"rows": rows, "grid": grid, "width": width, "height": height, "left": left, "right": right}
 

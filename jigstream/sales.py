@@ -571,7 +571,7 @@ def history(con, n=12, today=None, width=480, height=220):
     y = lambda v: round(pad_top + (hi - v) / (hi - lo) * plot_h, 1)
     for i, v in enumerate(vals):
         v.update(x=round(left + i * slot + slot * .22, 1), w=round(slot * .56, 1), y=min(y(v["net"]), y(0)),
-                 h=round(abs(y(v["net"]) - y(0)), 1), color="#3ddc84" if v["net"] >= 0 else "#ff6b7a")
+                 h=round(abs(y(v["net"]) - y(0)), 1), color="#63c98f" if v["net"] >= 0 else "#e67a86")
     grid = [{"v": lo + k * step, "y": y(lo + k * step)} for k in range(int(round((hi - lo) / step)) + 1)]
     return {"rows": vals, "grid": grid, "zero": y(0), "width": width, "height": height, "left": left,
             "right": right}

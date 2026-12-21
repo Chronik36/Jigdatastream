@@ -10,7 +10,7 @@
 {% macro summary(t) %}<span class="dsum">{% if t.confirmed %}<span class="ok">{{t.confirmed}} good</span>{% endif %}{% if t.no_email %}<span style="color:var(--orange)">{{t.no_email}} unsure</span>{% endif %}{% if t.cancelled %}<span class="bad">{{t.cancelled}} cancelled</span>{% endif %}{% if t.declines %}<span class="bad">{{t.declines}} declined</span>{% endif %}{% if not (t.confirmed or t.no_email or t.cancelled or t.declines) %}<span class="muted">{{t.tries}} tr{{'ies' if t.tries != 1 else 'y'}}</span>{% endif %}</span>{% endmacro %}
 {% macro counts(t) %}<span class="ok" title="Good">{{t.confirmed}} good</span> · <span style="color:var(--orange)">{{t.no_email}} unsure</span>{% if t.cancelled %} · <span class="bad">{{t.cancelled}} cancelled</span>{% endif %}{% if t.declines %} · <span class="bad">{{t.declines}} declined</span>{% endif %}{% endmacro %}
 <style>.pick-row{display:flex;flex-wrap:wrap;gap:10px 16px}.pick-row label{display:flex;flex-direction:column;gap:4px;flex:1 1 180px;min-width:0;font-size:12px}.pick-row select{width:100%}
-.droprow{cursor:pointer}.droprow:hover td{background:rgba(61,216,239,.06)}
+.droprow{cursor:pointer}.droprow:hover td{background:rgba(94,196,214,.06)}
 .dsite{margin:12px 0}.dsite h4{margin:0 0 4px;font-size:13px;display:flex;gap:8px;align-items:baseline}.dsite h4 span{font-weight:400}
 .dsite table{margin:0}.dsite td{padding:8px 12px;font-size:13px}.dsite .dprod{max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsum{white-space:nowrap;font-size:12px}.dsum span+span:before{content:" · ";color:var(--muted)}

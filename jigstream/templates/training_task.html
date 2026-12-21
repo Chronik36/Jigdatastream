@@ -18,7 +18,7 @@
   <textarea name="input" placeholder="Paste something for this task to work on" required>{{tried_input}}</textarea>
   <button>Run</button>
 </form>
-{% if tried_error %}<div class="banner" style="border-color:rgba(255,107,122,.45);background:rgba(255,107,122,.08)">{{tried_error}}</div>{% endif %}
+{% if tried_error %}<div class="banner" style="border-color:rgba(230,122,134,.45);background:rgba(230,122,134,.08)">{{tried_error}}</div>{% endif %}
 {% if tried is not none %}
 <p class="muted" style="margin:6px 0">The model said:</p><pre>{{tried}}</pre>
 <form method="post" action="/training/tasks/{{t.id}}/examples" style="display:block">

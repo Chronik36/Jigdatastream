@@ -60,7 +60,7 @@ def test_history_and_chart_scale(con):
     h = budget.history(con, 3, TODAY)
     assert [(r["label"], r["spent"], r["budget"]) for r in h["rows"]] == [
         ("Aug", 900, 500), ("Sep", 175, 500), ("Oct", 816, 500)]
-    assert h["rows"][0]["diff"] == 400 and h["rows"][0]["color"] == "#ff6b7a"
+    assert h["rows"][0]["diff"] == 400 and h["rows"][0]["color"] == "#e67a86"
     assert h["grid"][-1]["v"] == 1000
     assert abs(h["rows"][0]["h"] - (h["grid"][0]["y"] - h["grid"][-1]["y"]) * .9) < .5
 

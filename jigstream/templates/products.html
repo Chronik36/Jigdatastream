@@ -23,11 +23,11 @@ details#sources>summary.pr-fold{cursor:pointer;font-weight:600;font-size:13px}de
 .fc p{font-size:12.5px;color:var(--muted);margin:6px 0 0}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--surface-2);border:1px solid var(--line-2);border-radius:999px;padding:2px 10px;font-size:12.5px;white-space:nowrap}
-.chip.best{border-color:rgba(61,220,132,.45);color:var(--green)}
-.chip.err{border-color:rgba(255,107,122,.35);color:var(--muted)}
-.s-ok{color:var(--green);background:var(--green-soft);border-color:rgba(61,220,132,.3)}
-.s-blocked,.s-error{color:var(--red);background:rgba(255,107,122,.08);border-color:rgba(255,107,122,.28)}
-.s-app{color:var(--orange);background:rgba(255,138,61,.1);border-color:rgba(255,138,61,.3)}
+.chip.best{border-color:rgba(99,201,143,.45);color:var(--green)}
+.chip.err{border-color:rgba(230,122,134,.35);color:var(--muted)}
+.s-ok{color:var(--green);background:var(--green-soft);border-color:rgba(99,201,143,.3)}
+.s-blocked,.s-error{color:var(--red);background:rgba(230,122,134,.08);border-color:rgba(230,122,134,.28)}
+.s-app{color:var(--orange);background:rgba(232,152,94,.1);border-color:rgba(232,152,94,.3)}
 .s-off,.s-untested{color:var(--muted)}
 tr.detail>td{background:var(--surface-2)}
 .det{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px}
@@ -45,7 +45,7 @@ prices and stock; then it looks up what they resell for on your selling sites an
 different prices, all of them are listed and the cheapest one is recommended. Prices are looked up only when you click, with requests spaced out;
 a site that blocks automated visits is reported and you can type its price in.</p>
 
-{% if error %}<div class="banner" style="border-color:rgba(255,107,122,.45);background:rgba(255,107,122,.08)"><span>{{error}}</span></div>{% endif %}
+{% if error %}<div class="banner" style="border-color:rgba(230,122,134,.45);background:rgba(230,122,134,.08)"><span>{{error}}</span></div>{% endif %}
 {% if note %}<div class="banner"><span>{{note}}</span></div>{% endif %}
 
 {% if focus %}
