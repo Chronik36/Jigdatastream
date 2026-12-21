@@ -4,14 +4,14 @@
   if (!sw) return;
   sw.checked = root.dataset.theme === 'light';
   sw.addEventListener('change', function () {
-    var t = sw.checked ? 'light' : 'dark';
+    var t = sw.checked ? 'light' : (root.dataset.dark || 'dark');  // dark = navy or green, picked on Setup > Colors
     root.dataset.theme = t;
     try { localStorage.setItem('bt-theme', t); } catch (e) {}
     var body = new URLSearchParams({theme: t}), csrf = document.querySelector('meta[name=csrf]');
     if (csrf) body.append('csrf', csrf.content);
     fetch('/prefs/theme', {method: 'POST', body: body}).catch(function () {});
     var m = document.querySelector('meta[name=theme-color]');
-    if (m) m.content = t === 'light' ? '#ffffff' : '#0a1230';
+    if (m) m.content = {light: '#ffffff', green: '#08170f'}[t] || '#0a1230';
   });
 })();
 </script>

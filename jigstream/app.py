@@ -25,6 +25,7 @@ from .orderstore import Store
 from .sync import find_sales, quick_check as quick_check_inboxes, run_sync, summary
 
 logger = logging.getLogger("jigstream.app")
+THEMES = ("dark", "green", "light")  # Setup > Colors; dark is navy
 
 # Statuses offered in the Orders dropdown, with how each status is shown.
 # Every status picker: the order stages, then what else its emails can be (each moves the order off Orders).
@@ -103,14 +104,17 @@ def create_app(db_path=None):
         return {"update": updater.state,
                 "ai": app.config.get("AI_STATE"), "syncing": app.config["SYNC_STATE"],
                 "whats_new": updater.whats_new_pending() is not None,
-                "ui_theme": os.environ.get("UI_THEME", "dark"), "ui_reveal": os.environ.get("UI_REVEAL") == "1",
+                "ui_theme": os.environ.get("UI_THEME", "dark"), "ui_dark": os.environ.get("UI_DARK", "dark"), "ui_reveal": os.environ.get("UI_REVEAL") == "1",
                 "edit_statuses": STATUS_CHOICES, "whose_choices": WHOSE}
 
     @app.post("/prefs/theme")
     def set_theme():
         # Kept in .env as well as the page's own storage: the Mac window forgets its storage when it closes.
-        theme = "light" if request.form.get("theme") == "light" else "dark"
-        save_env({"UI_THEME": theme})
+        # dark (navy), green, or light. The top-bar switch flips between light and whichever dark you picked.
+        theme = request.form.get("theme") if request.form.get("theme") in THEMES else "dark"
+        save_env({"UI_THEME": theme, **({} if theme == "light" else {"UI_DARK": theme})})
+        if request.form.get("back"):  # Setup > Colors
+            return redirect("/setup#colors")
         return ("", 204)
 
     @app.post("/prefs/reveal")

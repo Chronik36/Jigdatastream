@@ -232,7 +232,24 @@ def test_theme_choice_survives_the_window_closing(tmp_path, monkeypatch):
     c = appmod.create_app(str(tmp_path / "s.db")).test_client()
     assert c.post("/prefs/theme", data={"theme": "light"}).status_code == 204
     assert "UI_THEME=light" in (tmp_path / ".env").read_text()
-    assert '<html lang="en" data-theme="light">' in c.get("/").get_data(as_text=True)
+    assert '<html lang="en" data-theme="light" data-dark="dark">' in c.get("/").get_data(as_text=True)
+
+
+def test_dark_green_theme_from_setup(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    c = appmod.create_app(str(tmp_path / "s.db")).test_client()
+    assert "Dark green" in c.get("/setup").get_data(as_text=True)
+    r = c.post("/prefs/theme", data={"theme": "green", "back": "1"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/setup#colors")
+    env = (tmp_path / ".env").read_text()
+    assert "UI_THEME=green" in env and "UI_DARK=green" in env
+    page = c.get("/").get_data(as_text=True)
+    assert 'data-theme="green" data-dark="green"' in page and "html[data-theme=green]" in page
+    c.post("/prefs/theme", data={"theme": "light"})  # the top-bar switch keeps the green choice for later
+    assert 'data-theme="light" data-dark="green"' in c.get("/").get_data(as_text=True)
+    c.post("/prefs/theme", data={"theme": "pink"})
+    assert "UI_THEME=dark" in (tmp_path / ".env").read_text()
 
 
 def test_switch_to_8b_button(tmp_path, monkeypatch):
