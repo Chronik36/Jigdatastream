@@ -36,6 +36,7 @@ PAGES = [
     ("Expenses: In person", "/expenses/in-person", "Expenses", "in store cash"),
     ("Spend", "/spend", "Expenses", "spending money totals"),
     ("Bank", "/bank", "Tracking", "card charges statements plaid refunds export csv"),
+    ("Books: Bring in a workbook", "/books#b-import", "Books", "import bookkeeping sheet spreadsheet xlsx csv inventory sales"),
     ("Books: Quick add", "/books/quick", "Books", "cash sale venmo buyer charge phone add fast"),
     ("Books", "/books", "Tracking", "bookkeeping owner money contribution draw capital inventory lots deposits excel export preparer taxes"),
     ("Imports", "/imports", "Tracking", "import files csv"),

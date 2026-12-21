@@ -40,4 +40,8 @@
 {% for d in deposits %}<tr><td>{{d.date[:10]}}</td><td>{{d.description}}</td><td class="num">{{d.amount_in|money}}</td><td>{{d.guess|replace("_"," ")}}</td>
 <td>{% if not on_phone %}<form method="post" action="/books/deposit/{{d.id}}" style="display:flex;gap:6px"><button name="as" value="contribution">My own money</button><button name="as" value="skip" class="ghost">Not a sale</button></form>{% endif %}</td></tr>
 {% else %}<tr><td colspan="5" class="muted">No open deposits.</td></tr>{% endfor %}</table></section>
+{% if not on_phone %}<section class="panel" id="b-import" style="margin-top:16px"><h3 style="margin-top:0">Bring in your bookkeeping workbook</h3>
+<p class="muted">Download your sheet as .xlsx (or one tab as .csv). It's read on this Mac and never saved; only counts go in the log. Tabs are found by their columns: inventory (Item, Quantity, a unit cost column), in-person sales (Date, a buyer column, a total column) and sales tabs named after where you sell (eBay, Vinted, Mercari, TradePost: Item, Payout or Net, Date, Status). Sales still waiting for payout are left out, and rows already here are skipped.</p>
+<form method="post" action="/books/import" enctype="multipart/form-data" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+<input type="file" name="sheet" accept=".xlsx,.csv" required><label style="margin:0"><input type="checkbox" name="save" value="1"> Bring them in</label><button>Check the file</button></form></section>{% endif %}
 {% endblock %}

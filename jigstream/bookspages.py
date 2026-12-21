@@ -141,6 +141,33 @@ def quick_charge():
     return redirect("/books/quick?mode=charge")
 
 
+@pages.post("/books/import")
+def import_workbook():
+    """Your hand-kept bookkeeping workbook: read in memory on this Mac, never saved. First a check of what's
+    new, then (with "Bring them in" ticked) the same file adds it."""
+    from . import bookimport
+    f = request.files.get("sheet")
+    if not f or not f.filename:
+        flash("Pick your bookkeeping workbook first (.xlsx, or one tab as .csv).")
+        return redirect("/books#b-import")
+    try:
+        p = bookimport.plan(bookimport.read_file(f.read(), f.filename))
+    except bookimport.BadFile as e:
+        flash(str(e))
+        return redirect("/books#b-import")
+    if not p["tabs"]:
+        flash("No tab in that file looks like inventory, in-person sales or sales by channel. See the note on Books for the columns it needs.")
+        return redirect("/books#b-import")
+    save = bool(request.form.get("save"))
+    got = bookimport.bring_in(_con(), p, save=save)
+    new = got["lots"] + got["in_person"] + got["channel"]
+    head = "Brought in" if save else ("New in this file" if new else "Nothing new in this file")
+    flash(f"{head}: {got['lots']} inventory lot(s), {got['in_person']} in-person sale(s), {got['channel']} channel sale(s)."
+          f" {got['already']} already here. {p['waiting']} sale(s) waiting for payout left out."
+          + ("" if save or not new else " Tick \"Bring them in\" and choose the file again to add them."))
+    return redirect("/books#b-import")
+
+
 @pages.get("/books/export.xlsx")
 def export_xlsx():
     from flask import Response
