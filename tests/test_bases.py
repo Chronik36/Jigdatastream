@@ -58,10 +58,10 @@ def test_shipping_and_drops_open_on_bases(tmp_path):
     assert "By base address" in page and "Not matched to a base" in page and 'class="scard' not in page
     ids = {o["retailer"]: f'id="order-{o["id"]}"' for o in store.orders()}
     page = cl.get(f"/tracking?base={home}").get_data(as_text=True)
-    assert ids["Target"] in page and ids["Walmart"] not in page and "Jacob 1" in page and "Checkouts here" in page
+    assert ids["Target"] in page and ids["Walmart"] not in page and "Checkouts here" in page
     assert ids["Walmart"] in cl.get("/tracking?base=none").get_data(as_text=True)
     page = cl.get("/drop").get_data(as_text=True)
     assert "By base address" in page and "Home" in page
     only = drop.report(Store(c).db, base=str(home))
     assert [x["profile"] for s in only["drops"] for d in s["days"] for x in d["checkouts"]] == ["Jacob 1"]
-    assert "Jacob 1" in cl.get(f"/drop?base={home}").get_data(as_text=True)
+    assert "123 MAIN ST" in cl.get(f"/drop?base={home}").get_data(as_text=True)

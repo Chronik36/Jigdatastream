@@ -44,7 +44,7 @@ dialog textarea{font:13px/1.6 ui-monospace,Menlo,monospace;width:100%;height:150
 <td class="mono"><span class="cp" data-copy title="Copy">{{a.email}}</span></td>
 <td class="mono">{% if a.username %}<span class="cp" data-copy title="Copy">{{a.username}}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
 <td>{% if a.has_pw %}<span class="pw"><span class="mono" data-pw="{{a.id}}">••••••••</span><button type="button" class="ghost" data-show="{{a.id}}" title="Show">Show</button><button type="button" class="ghost" data-copypw="{{a.id}}" title="Copy the password">Copy</button></span>{% else %}<span class="muted">None saved</span>{% endif %}</td>
-<td>{% if a.profile %}<a href="/profile-orders?profile={{a.profile|urlencode}}">{{a.profile}}</a><span class="sub muted">{{a.orders}} order{{'' if a.orders == 1 else 's'}}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+<td>{% if a.profile %}<a href="/profiles?edit={{a.profile|urlencode}}">{{a.profile}}</a>{% else %}<span class="muted">-</span>{% endif %}</td>
 <td><span class="st-{{a.status}}">{{statuses.get(a.status, a.status)}}</span></td>
 <td><div class="acts"><button type="button" title="Open this account in its own browser through a proxy" onclick='openBrowser({{ {"id": a.id, "label": a.site ~ " · " ~ a.email, "proxy_id": browser_proxy.get(a.id)}|tojson }})'>Open</button><button type="button" class="ghost" onclick='openEdit({{ {"id": a.id, "site": a.site, "email": a.email, "username": a.username, "status": a.status, "notes": a.notes}|tojson }})'>Edit</button></div></td>
 </tr>{% endfor %}</tbody></table>

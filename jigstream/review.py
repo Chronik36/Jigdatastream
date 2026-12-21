@@ -1,8 +1,8 @@
 """Go through: step through the orders, receipts and checkouts behind a number, one at a time, with everything tied
-to each (checkouts, card charges, profile, address, email) and the pickers that correct it and teach the AI.
+to each (checkouts, card charges, address, email) and the pickers that correct it and teach the AI.
 
-Opened from the Spend breakdown (a store's orders, a vendor's receipts, the biggest orders) and from Profile orders
-(a profile's orders and checkouts). Tick some in the list to go through only those. "Looks right" marks an item
+Opened from the Spend breakdown (a store's orders, a vendor's receipts, the biggest orders), drop days and
+proxies. Tick some in the list to go through only those. "Looks right" marks an item
 checked so the list shows what's left; a final status (delivered, cancelled) confirmed this way also becomes a
 training example, like a correction does.
 """
@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
-from . import db, drop, lookup, profilematch
+from . import db, drop
 from .extract import EXPENSE_CATEGORIES
 from .orderstore import NOT_SPENT, Store
 
@@ -73,12 +73,6 @@ def source(con, src, name="", year=""):
         ids = [f"c{c['id']}" for c in drop.rows(con) if c["proxy"] == name]
         tied = {c["order"]["id"] for c in drop.rows(con) if c["proxy"] == name and c.get("order")}
         return f"Checkouts through {name}", ids + [f"o{i}" for i in sorted(tied)]
-    if src == "profile":
-        profilematch.match_orders(con)
-        ids = [f"o{r[0]}" for r in con.execute(
-            "SELECT id FROM tracked_orders WHERE profile_name = ? ORDER BY COALESCE(order_date, last_email_date) DESC", (name,))]
-        ids += [f"c{c['id']}" for c in lookup.profile_checkouts(con, name)]
-        return f"{name}: orders and checkouts", ids
     abort(404)
 
 
@@ -174,8 +168,7 @@ def page():
                            next_open=next((k for k in keys[i + 1:] + keys[:i] if k not in done), None) if at else None,
                            categories=EXPENSE_CATEGORIES,
                            statuses=["ordered", "in_transit", "out_for_delivery", "delivered", "cancelled", "returned"],
-                           moves=["expense", "sale"],
-                           profile_names=[r[0] for r in con.execute("SELECT name FROM profiles ORDER BY name")])
+                           moves=["expense", "sale"])
 
 
 @bp.post("/review/mark")

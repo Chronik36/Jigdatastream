@@ -194,12 +194,6 @@ body dialog.osheet::-webkit-scrollbar{display:none}
       }).catch(() => { src.lastChild.textContent = 'Where from?'; src.disabled = false; });
       return;
     }
-    const ua = e.target.closest('[data-os-useaddr]');
-    if (ua) {
-      const f = ua.closest('form'), map = JSON.parse((document.getElementById('os-paddr') || {}).textContent || '{}');
-      const a = map[f.querySelector('[data-os-profile]').value]; if (a) f.querySelector('[name=shipping_address]').value = a;
-      return;
-    }
     const s = e.target.closest('[data-os-share]');
     if (s) {
       const text = s.dataset.osShare;
@@ -239,10 +233,6 @@ body dialog.osheet::-webkit-scrollbar{display:none}
                      expense: 'Move this to Expenses as a botting expense? The AI re-reads its emails as one.',
                      sale: 'Move this to Sales? The AI re-reads its emails as a sale.'}[e.target.value];
       btConfirm(where).then(ok => { if (!ok) e.target.value = e.target.form.matches('#os-edit') ? (e.target.querySelector('[selected]') || {}).value || '' : ''; });
-    }
-    if (e.target.matches('[data-os-profile]')) {  // a profile picked: offer its address
-      const map = JSON.parse((document.getElementById('os-paddr') || {}).textContent || '{}'), row = wrap.querySelector('[data-os-useaddr-row]');
-      if (row) { row.hidden = !map[e.target.value]; row.querySelector('button').textContent = 'Use ' + e.target.value + "'s address"; }
     }
   });
   dlg.addEventListener('cancel', e => { e.preventDefault(); close(); });

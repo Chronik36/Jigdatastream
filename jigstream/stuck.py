@@ -96,7 +96,7 @@ def cross_reference(con):
     """Every successful checkout, newest first, with the order email it matched (or None), how it matched,
     and its state: "cancelled" (a cancel or refund email, or a bank refund), "emailed" (order emails, none of them
     a cancel) or "no_email". The last two stuck. A bank refund that matched sits in "refund"."""
-    profilematch.match_orders(con)
+    profilematch.match_orders(con)  # quietly: the profile is how a checkout without an order number finds its email
     orders = [dict(o) for o in con.execute(
         "SELECT * FROM tracked_orders WHERE COALESCE(shipping_status, '') != 'not_an_order'")]
     by_number = {}
@@ -285,20 +285,16 @@ def counts(rows):
     return n
 
 
-def _by_buyer(items, profile_of, emails_of):
+def _by_buyer(items, emails_of):
     index = {}
     for x in items:
-        if profile_of(x):
-            index.setdefault(("p", profile_of(x)), []).append(x)
         for e in {profilematch.norm_email(e) for e in emails_of(x)} - {""}:
             index.setdefault(("e", e), []).append(x)
     return index
 
 
 def _lookup(index, d):
-    keys = [("p", d["profile"])] if d["profile"] else []
-    if profilematch.norm_email(d["email"]):
-        keys.append(("e", profilematch.norm_email(d["email"])))
+    keys = [("e", profilematch.norm_email(d["email"]))] if profilematch.norm_email(d["email"]) else []
     found = {}
     for k in keys:
         for x in index.get(k, ()):
@@ -307,16 +303,16 @@ def _lookup(index, d):
 
 
 def decline_history(con, rows=None):
-    """For each declined checkout: what happened earlier on the same profile or account email, from the webhooks
+    """For each declined checkout: what happened earlier on the same account email, from the webhooks
     (successes, how many stuck or got cancelled, other declines) and the order emails. checkout id -> summary."""
     rows = [c for c in (rows if rows is not None else cross_reference(con)) if c["state"] != "not_order"]
     orders = [dict(o) for o in con.execute(
-        "SELECT id, retailer, order_date, last_email_date, profile_name, recipient_email, account"
+        "SELECT id, retailer, order_date, last_email_date, recipient_email, account"
         " FROM tracked_orders WHERE COALESCE(shipping_status, '') != 'not_an_order'")]
     declines = [dict(r) for r in con.execute("SELECT * FROM checkouts WHERE status = 'decline'")]
-    wins_by = _by_buyer(rows, lambda c: c["profile"], lambda c: [c["email"]])
-    declines_by = _by_buyer(declines, lambda c: c["profile"], lambda c: [c["email"]])
-    mails_by = _by_buyer(orders, lambda o: o["profile_name"], lambda o: [o["recipient_email"]])
+    wins_by = _by_buyer(rows, lambda c: [c["email"]])
+    declines_by = _by_buyer(declines, lambda c: [c["email"]])
+    mails_by = _by_buyer(orders, lambda o: [o["recipient_email"]])
     out = {}
     for d in declines:
         before = lambda ts: not d["ts"] or bool(ts) and ts < d["ts"]

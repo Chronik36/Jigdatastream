@@ -25,7 +25,6 @@ PAGES = [
     ("Shipping", "/tracking", "Tracking", "packages tracking delivery carrier ups usps fedex arrives"),
     ("Base addresses", "/bases", "Tracking", "bases houses jig addresses"),
     ("Wrong address check", "/address", "Tracking", "address problems shipped wrong"),
-    ("Profile orders", "/profile-orders", "Tracking", "orders by profile"),
     ("Inbox", "/inbox", "Tracking", "emails mail gmail labels"),
     ("Expenses", "/expenses", "Tracking", "spend costs receipts botting money"),
     ("Expenses: Review", "/expenses/review", "Expenses", "go through check"),
@@ -160,10 +159,10 @@ def _item_names(text):
 
 
 ORDER_FIELDS = ["retailer", "order_number", "items", "tracking_number", "carrier", "shipping_name", "recipient_email",
-                "shipping_address", "profile_name", "for_other"]
+                "shipping_address", "for_other"]
 # Fields not shown in the result: say which one matched, without showing the value.
 ORDER_HIDDEN = [("tracking_number", "tracking"), ("shipping_name", "ship-to name"), ("shipping_address", "ship-to address"),
-                ("recipient_email", "email"), ("profile_name", "profile"), ("for_other", "for someone else")]
+                ("recipient_email", "email"), ("for_other", "for someone else")]
 
 
 def orders(con, words):
