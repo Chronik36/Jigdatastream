@@ -1,5 +1,5 @@
 <script>
-const q = document.getElementById('q'), f = document.getElementById('f'), pf = document.getElementById('pf');
+const q = document.getElementById('q'), f = document.getElementById('f');
 const bf = document.getElementById('bf'), prf = document.getElementById('prf');
 const rows = Array.from(document.querySelectorAll('tbody tr[data-f]'));
 // What search matches in each row: its text without the options of the dropdowns in it. Read once.
@@ -11,12 +11,11 @@ function rowText(tr) {
   return out.toLowerCase();
 }
 function apply() {
-  const text = q.value.toLowerCase(), want = f.value, prof = pf ? pf.value : '';
+  const text = q.value.toLowerCase(), want = f.value;
   const base = bf ? bf.value : '', product = prf ? prf.value : '';
   if (text && !texts) texts = rows.map(rowText);
   rows.forEach((tr, i) => {
     const show = (!text || texts[i].includes(text)) && (!want || tr.dataset.f === want)
-      && (!prof || tr.dataset.p === (prof === '__none__' ? '' : prof))
       && (!base || tr.dataset.b === base)
       && (!product || (tr.dataset.items || '').split('|').includes(product));
     const display = show ? '' : 'none';
@@ -31,6 +30,6 @@ function remember() {
 }
 let typing;
 q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { apply(); remember(); }, 120); });
-[f, pf, bf, prf].forEach(el => el && el.addEventListener('change', () => { apply(); remember(); }));
-if (q.value || f.value || (pf && pf.value) || (bf && bf.value) || (prf && prf.value)) apply();
+[f, bf, prf].forEach(el => el && el.addEventListener('change', () => { apply(); remember(); }));
+if (q.value || f.value || (bf && bf.value) || (prf && prf.value)) apply();
 </script>

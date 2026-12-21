@@ -19,15 +19,15 @@ def test_edit_everything_on_an_order_and_stay_on_the_page(tmp_path, monkeypatch)
     monkeypatch.setattr(app, "relabel", lambda st, o, status: relabels.append(status))
     c = app.test_client()
     sheet = c.get(f"/orders/{oid}/sheet").get_data(as_text=True)
-    assert 'optgroup label="Target jigs"' in sheet and "What its emails are" in sheet
+    assert "What its emails are" in sheet and 'name="profile"' not in sheet  # no profile picker on orders
     r = c.post(f"/orders/{oid}/edit", data={"item_name": "Pokemon ETB", "retailer": "Target", "order_number": "N9",
                                             "total": "$54.99", "shipping_address": "1 Elm St, Austin, TX 78701",
                                             "tracking_number": "1Z999AA10123456784", "carrier": "UPS",
-                                            "status": "delivered", "profile": "Jig 7", "back": "1"},
+                                            "status": "delivered", "back": "1"},
                headers={"Referer": "https://localhost/tracking?lane=moving"})
     assert r.status_code == 302 and r.headers["Location"].endswith("/tracking?lane=moving")  # stays on the page
     o = Store(db.connect(path)).order(oid)
-    assert (o["order_number"], o["total"], o["profile_name"], o["items"][0]["name"]) == ("N9", 54.99, "Jig 7", "Pokemon ETB")
+    assert (o["order_number"], o["total"], o["items"][0]["name"]) == ("N9", 54.99, "Pokemon ETB")
     assert o["tracking_url"] is None or o["tracking_number"] == "1Z999AA10123456784"
     assert relabels == ["delivered"]
     c.post(f"/orders/{oid}/edit", data={"email_type": "not_an_order"})

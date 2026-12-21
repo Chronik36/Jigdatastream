@@ -195,19 +195,13 @@ def sheet(order_id):
     events = timeline(store.db, o)
     first = (o["items"] or [{}])[0] if o["items"] else {}
     nice = lambda d: _when(d)[1] if d else ""  # noqa: E731
-    groups = {}
-    for r in store.db.execute("SELECT name, group_name FROM profiles ORDER BY lower(name)"):
-        groups.setdefault(r["group_name"] or "No group", []).append(r["name"])
     from . import addresscheck, inbox, sales, stuck
     platform = sales.platform_in(store.db, o.get("retailer") or "") or ""
-    # The bot checkouts behind this order and the profile it's tied to, with the address check.
+    # The bot checkouts behind this order, with the address check.
     try:
         checkouts = [c for c in stuck.cross_reference(store.db) if c.get("order") and c["order"]["id"] == order_id]
     except Exception:
         checkouts = []
-    prof = store.db.execute("SELECT * FROM profiles WHERE name = ?", (o.get("profile_name"),)).fetchone() \
-        if o.get("profile_name") else None
-    profile = dict(name=prof["name"], group=prof["group_name"], email=prof["email"], address=_line(prof)) if prof else None
     ids = o.get("message_ids") or []
     marks = ",".join("?" * len(ids))
     tagged = {r["message_id"]: r for r in store.db.execute(
@@ -216,22 +210,20 @@ def sheet(order_id):
         f"SELECT message_id, account, sender, subject, date FROM emails WHERE message_id IN ({marks})"
         " ORDER BY date DESC", ids)] if ids else []
     # Addresses to pick from when fixing the ship-to: each profile's, then ones other orders went to.
-    addrs, profile_addr = {}, {}
+    addrs = {}
     for r in store.db.execute("SELECT * FROM profiles ORDER BY lower(name)"):
         line = _line(r)
         if line:
-            profile_addr[r["name"]] = line
             addrs.setdefault(line, r["name"])
     for r in store.db.execute("SELECT shipping_address, COUNT(*) n FROM tracked_orders WHERE COALESCE(shipping_address, '')"
                               " != '' GROUP BY shipping_address ORDER BY n DESC LIMIT 150"):
         addrs.setdefault(r["shipping_address"], f"used on {r['n']} order{'s' if r['n'] != 1 else ''}")
-    return render_template("_order_sheet.html", o=o, events=events, checkouts=checkouts, profile=profile, addresses=addrs, profile_addr=profile_addr,
+    return render_template("_order_sheet.html", o=o, events=events, checkouts=checkouts, addresses=addrs,
                            mails=mails, mail_labels=inbox.LABELS, not_order=inbox.NOT_ORDER,
                            wrong=addresscheck.check(store.db, [o]).get(order_id), shown=SHOWN, qty=quantity(o),
                            sale_platform=platform, sale_platforms=sales.platforms(store.db),
                            fee_pct=sales.fee_pct(store.db, platform or "eBay"),
                            bought=[c for c in sales.order_choices(store.db) if c["id"] != order_id],
-                           profile_groups=dict(sorted(groups.items(), key=lambda g: g[0].lower())),
                            date=nice(o["order_date"]), eta=nice(o["estimated_delivery"]),
                            title=first.get("name") or o.get("retailer") or "Order",
                            image=first.get("image") or picture(first.get("name"), con=store.db),
@@ -279,8 +271,7 @@ def _snippet(body, field, value):
 
 @bp.get("/orders/<int:order_id>/sources")
 def sources(order_id):
-    """Where each of an order's details came from: which of its emails shows it (with the words around it), the
-    profile's match reason, or nothing (set by hand or a guess). Opens the order's emails read-only."""
+    """Where each of an order's details came from: which of its emails shows it (with the words around it), or nothing (set by hand or a guess). Opens the order's emails read-only."""
     from . import inbox
     from .config import Config
     from .orderstore import Store
@@ -311,8 +302,7 @@ def sources(order_id):
                 out[k].append({"subject": r["subject"] or "(no subject)", "date": (r["date"] or "")[:10],
                                "message_id": r["message_id"], "account": r["account"],
                                "snippet": _snippet(body, k, v)})
-    return jsonify({"fields": out, "emails": len(rows), "opened": opened,
-                    "profile": {"name": o.get("profile_name"), "why": o.get("profile_match") or ""}})
+    return jsonify({"fields": out, "emails": len(rows), "opened": opened})
 
 
 @bp.post("/orders/<int:order_id>/rename")
@@ -495,9 +485,9 @@ def teach(config, order_id, changed, db_path=None):
 
 @bp.post("/orders/<int:order_id>/edit")
 def edit(order_id):
-    """Change anything about an order: its details, profile, status, or what its emails are (an order, not an
+    """Change anything about an order: its details, status, or what its emails are (an order, not an
     order, a botting expense or a sale). Every change teaches the AI from the order's emails."""
-    from . import inbox, profilematch
+    from . import inbox
     from .config import Config
     from .llm import from_config
     from .orderstore import Store
@@ -536,8 +526,6 @@ def edit(order_id):
         items[0] = dict(items[0] if isinstance(items[0], dict) else {}, name=name)
         fields["items"] = items
     store.update_order(order_id, dict(fields))
-    if "profile" in f and (f.get("profile") or "") != (o.get("profile_name") or ""):
-        profilematch.set_profile(store.db, order_id, f.get("profile") or "")
     status = f.get("status") or ""
     if status and status != (o.get("shipping_status") or ""):
         current_app.relabel(store, o, status)

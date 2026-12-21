@@ -162,11 +162,8 @@ class Resolver:
         return "by hand or AI" if k in self.saved else "rule"
 
     def of_order(self, o):
-        """An order's base: where its email says it shipped, else its matched profile's address."""
-        b = self(o.get("shipping_address"))
-        if b is None and o.get("profile_name") in self.homes:
-            b = self(self.homes[o["profile_name"]]["full"])
-        return b
+        """An order's base: where its email says it shipped."""
+        return self(o.get("shipping_address"))
 
     def of_checkout(self, c):
         return self(c["where"]["full"]) if c.get("where") else None

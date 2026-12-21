@@ -54,7 +54,7 @@ def test_page_never_shows_proxy_passwords(tmp_path):
     hook(c, "a", "Target", "Ana", "ISP A", "isp.example.net:8000:jake:s3cret")
     client = create_app(str(tmp_path / "m.db")).test_client()
     page = client.get("/drop").get_data(as_text=True)
-    assert "isp.example.net:8000" in page and "ISP A" in page and "Ana" in page
+    assert "isp.example.net:8000" in page and "ISP A" in page
     assert "s3cret" not in page and "jake" not in page
     assert "s3cret" not in client.get("/drop?sort=profile&site=Target").get_data(as_text=True)
     assert 'href="/drop"' in page and 'id="drop"' in client.get("/manual").get_data(as_text=True)
@@ -169,8 +169,9 @@ def test_click_into_a_group(tmp_path):
     assert [x["profile"] for s in r["drops"] for d in s["days"] for x in d["checkouts"]] == ["Jacob 1"]
     assert {t["name"] for t in r["chips"]["group"]} == {"ISP A", "Resi B"}  # the others stay clickable
     client = create_app(str(tmp_path / "m.db")).test_client()
-    page = client.get(f"/drop?day={day}&by=profile&name=Ana").get_data(as_text=True)
-    assert "Profile: Ana" in page and "gw.resi.io" not in page.split("Pick one to see")[1].split("<h3>Best")[0]
+    page = client.get(f"/drop?day={day}&by=group&name=ISP A").get_data(as_text=True)
+    assert "Proxy group: ISP A" in page and "gw.resi.io" not in page.split("Pick one to see")[1].split("<h3>Best")[0]
+    assert "by=profile" not in page and "Best proxy + profile" not in page  # no profile stats from webhooks
     assert "by=group" in client.get("/drop").get_data(as_text=True)
 
 
@@ -262,7 +263,7 @@ def test_jigged_spellings_share_a_base_address_and_list_the_full_ones(tmp_path):
     only = drop.report(Store(c).db, by="address", name="123 MAIN ST · 78701")
     used = {u["full"]: u for u in only["full_addresses"]}
     assert used["123 Main Street, Austin, TX 78701"]["tries"] == 2
-    assert used["123 Mainn St Apt 4, Austin, TX 78701"]["profiles"] == ["Jacob 2"]
+    assert used["123 Mainn St Apt 4, Austin, TX 78701"]["tries"] == 1
     page = create_app(str(tmp_path / "m.db")).test_client().get(
         "/drop?by=address&name=123 MAIN ST · 78701").get_data(as_text=True)
     assert "Full addresses used at 123 MAIN ST · 78701" in page and "AB 123 Main St Suite 9" in page
@@ -304,14 +305,15 @@ def test_click_through_checkout_profile_address(tmp_path, monkeypatch):
     hook(c, "c", "Target", "Cy", "ISP A", "isp.example.net:8000", ts="2026-10-20T15:02:00Z")
     mail(store, "a1", "Target", "ordered", "2026-10-20T15:05:00+00:00", "9001")
     client = create_app(str(tmp_path / "m.db")).test_client()
-    profile = client.get("/profile-orders?profile=Ana").get_data(as_text=True)
-    assert "Checkouts on this profile" in profile and 'value="not_order"' in profile
-    link = profile.split('href="/address?name=')[1].split('"')[0]
+    drop_page = client.get("/drop?day=2026-10-20&site=Target").get_data(as_text=True)
+    assert 'value="not_order"' in drop_page
+    link = drop_page.split('href="/address?name=')[1].split('"')[0] if 'href="/address?name=' in drop_page else \
+        client.get("/profiles").get_data(as_text=True).split('href="/address?name=')[1].split('"')[0]
     page = client.get("/address?name=" + link).get_data(as_text=True)
     assert "Profiles here" in page and ">Ana<" in page and ">Bo<" in page and ">Cy<" not in page
     assert page.count('action="/drop/') == 2  # both checkouts, each correctable
     assert "Everything at this address" in client.get("/profiles").get_data(as_text=True)
-    assert "Open profile" in client.get("/drop?day=2026-10-20&site=Target&by=profile&name=Ana").get_data(as_text=True)
+    assert "Everything at this address" in client.get("/drop?day=2026-10-20&site=Target&by=address&name=" + link).get_data(as_text=True)
     assert client.get("/address").status_code == 200
 
 

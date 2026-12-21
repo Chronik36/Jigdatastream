@@ -174,7 +174,7 @@ def test_hayha_cancel_reason_and_item_price():
     assert parsers.classify(embed(None, [("Cancel Reason", "Policy - Item Demand")])) == "decline"
 
 
-def test_declines_show_earlier_checkouts_on_the_profile_or_email(tmp_path):
+def test_declines_show_earlier_checkouts_on_the_account_email(tmp_path):
     c, store = setup(tmp_path)
     checkout(c, "s1", "Target", "Ana", "#1", ts="2026-10-01T10:00:00Z")
     mail(store, "m1", "Target", "cancelled", "2026-10-01T11:00:00+00:00", "1")
@@ -187,11 +187,12 @@ def test_declines_show_earlier_checkouts_on_the_profile_or_email(tmp_path):
     c.commit()
     ids = {r["fingerprint"]: r["id"] for r in c.execute("SELECT id, fingerprint FROM checkouts")}
     h = stuck.decline_history(c)
-    assert h[ids["d1"]]["checkouts"] == 2 and h[ids["d1"]]["cancelled"] == 1 and h[ids["d1"]]["stuck"] == 1
-    assert h[ids["d1"]]["last"]["site"] == "Walmart" and h[ids["d1"]]["orders"] == 1  # the Target email, matched to Ana by its order number
+    # Only the same account email counts now (gmail dots and +tags ignored), not the profile name.
+    assert h[ids["d1"]]["checkouts"] == 1 and h[ids["d1"]]["cancelled"] == 0 and h[ids["d1"]]["stuck"] == 1
+    assert h[ids["d1"]]["last"]["site"] == "Walmart"
     assert h[ids["d2"]]["checkouts"] == 0
     page = create_app(str(tmp_path / "m.db")).test_client().get("/checkouts?status=decline").get_data(as_text=True)
-    assert "Checked out 2x before" in page and "Never checked out on this profile/email before" in page
+    assert "Checked out 1x before" in page and "Never checked out on this email before" in page
 
 
 def test_to_address_beats_profile_when_matching(tmp_path):

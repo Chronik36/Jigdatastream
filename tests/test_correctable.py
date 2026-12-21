@@ -48,13 +48,12 @@ def test_ship_to_is_fixable_from_shipping_with_profile_addresses_to_pick(tmp_pat
     assert f'data-sheet-fix="{oid}"' in page and "48 Birch Street" in page
     sheet = c.get(f"/orders/{oid}/sheet").get_data(as_text=True)
     assert 'list="os-addrs"' in sheet and "7100 County Road 9" in sheet and "Fix address" in sheet
-    assert '"Jig-1": "7100 County Road 9' in sheet  # Use the profile's address
     taught = []
     monkeypatch.setattr(ordersheet, "teach", lambda config, order_id, changed, path=None: taught.append(changed))
     c.post(f"/orders/{oid}/edit", data={"shipping_address": "7100 County Road 9, Lakeview, NY 56789",
-                                        "profile": "Jig-1", "back": "1"})
+                                        "back": "1"})
     o = Store(db.connect(path)).order(oid)
-    assert o["shipping_address"].startswith("7100") and o["profile_name"] == "Jig-1"
+    assert o["shipping_address"].startswith("7100")
     assert taught == [{"shipping_address": "7100 County Road 9, Lakeview, NY 56789"}]
 
 

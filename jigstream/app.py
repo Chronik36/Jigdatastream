@@ -13,7 +13,7 @@ from . import address as A
 from . import downloads
 from . import accountkeys, addresscheck, filevault, backup, bases, dropdays, devmail, jigexpr, ordersheet, peersync, pricecheck, proxylogin, proxysessions, storeaccounts, browsers, undo, others
 from . import (analysis, bankpages, bookspages, cardcheck, cardlocks, browsertrack, carriers, db, discord, drop, lookup, emailbook, engines, expensepages, export,
-               inbox, keywords, logs, manual, mobile, overview, parsers, products, profilebook, profilematch, profiles, recurring,
+               inbox, keywords, logs, manual, mobile, overview, parsers, products, profilebook, profiles, recurring,
                market, packs, proxies, proxyaccounts, rafflewins, otherwins, review, sessionconvert, booktrain, stock, stuck, tasks, tracking, training, updater, wallet, webtrain)
 from .config import Config, format_accounts, save_env
 from .extract import STATUSES, carrier_for
@@ -190,7 +190,6 @@ def create_app(db_path=None):
                             find_resale(config, Store(con()), stop=sync_state["stop"].is_set, progress=progress)
                     except Exception:
                         logger.exception("checking ads and resale receipts failed")
-                    profilematch.match_orders(con())
                     progress("Finding missing expense amounts...")
                     try:
                         inbox.fill_missing_amounts(config, Store(con()))
@@ -418,7 +417,6 @@ def create_app(db_path=None):
     @app.get("/orders")
     def orders():
         store = Store(con())
-        profilematch.match_orders(store.db)
         others.apply(store.db)
         config = Config.from_env()
         rows = store.orders()
@@ -426,7 +424,7 @@ def create_app(db_path=None):
         # The page opens on one card per drop day; ?day= shows that day's orders, ?day=all every order.
         day = request.args.get("day", "")
         days = None
-        if not any(request.args.get(k) for k in ("day", "show", "q", "status", "base", "product", "profile", "who")) and rows:
+        if not any(request.args.get(k) for k in ("day", "show", "q", "status", "base", "product", "who")) and rows:
             days = dropdays.by_day(rows, wrong)
         elif day and day != "all":
             rows = [o for o in rows if dropdays.day_of(o) == day]
@@ -445,7 +443,7 @@ def create_app(db_path=None):
                 "others": lambda o: o["for_other"] and (not who or o["for_other"] == who)}.get(show)
         if keep:
             rows = [o for o in rows if keep(o)]
-        # Filters by base address and product (status, profile and search are there too), all on this page.
+        # Filters by base address and product (status and search are there too), all on this page.
         res = bases.Resolver(store.db)
         base_of = {o["id"]: res.of_order(o) for o in rows} if res.bases else {}
         products = {}
@@ -463,19 +461,10 @@ def create_app(db_path=None):
                                day_groups=dropdays.GROUPS, wrong=wrong,
                                bases=res.bases, base_of=base_of, base_counts=base_counts,
                                products=sorted(products.items(), key=lambda p: (-p[1], p[0].lower()))[:300],
-                               profile_names=[r[0] for r in store.db.execute("SELECT name FROM profiles ORDER BY name")],
-                               profile_counts=_profile_counts(rows),
                                accounts=store.accounts(), configured=bool(config.accounts),
                                training=config.training_mode, labels=store.labels(),
                                mk=mk, worth=market.orders_value(others.mine(rows), mk),
                                label_choices=STATUS_CHOICES, status_counts=status_counts(stats["by_status"]))
-
-    def _profile_counts(rows):
-        counts = {}
-        for o in rows:
-            key = o["profile_name"] or ("?" if o["profile_candidates"] else "")
-            counts[key] = counts.get(key, 0) + 1
-        return counts
 
     @app.post("/orders/<int:order_id>/address-ok")
     def order_address_ok(order_id):
@@ -483,47 +472,11 @@ def create_app(db_path=None):
         addresscheck.set_ok(con(), order_id, request.form.get("ok", "1") == "1")
         return redirect(ordersheet._back(order_id))
 
-    @app.post("/orders/<int:order_id>/profile")
-    def order_profile(order_id):
-        choice = request.form.get("profile", "")
-        c = con()
-        # "__auto__" hands the order back to matching; "" means it belongs to none of your profiles.
-        profilematch.set_profile(c, order_id, None if choice == "__auto__" else choice)
-        if choice == "__auto__":
-            profilematch.match_orders(c)
-        logger.info("order %s profile set to %r by hand", order_id, choice)
-        return redirect(request.form.get("back") or url_for("orders") + f"#order-{order_id}")
-
     @app.get("/address")
     def address_page():
         store = Store(con())
-        profilematch.match_orders(store.db)
         r = lookup.address(store.db, request.args.get("name", ""), store.orders())
         return render_template("address.html", r=r, name=request.args.get("name", ""))
-
-    @app.get("/profile-orders")
-    def profile_orders():
-        store = Store(con())
-        profilematch.match_orders(store.db)
-        rows = store.orders()
-        hist = profilematch.history(store.db, rows)
-        a = request.args
-        pick, site, group = a.get("profile") or None, a.get("site"), a.get("group")
-        used = [h for h in hist.values() if h["orders"] or h["checkouts"]]
-        sites = sorted({h["profile"].get("site") or "" for h in used}, key=lambda s: (not s, s.lower()))
-        if site is not None:
-            used = [h for h in used if (h["profile"].get("site") or "") == site]
-        groups = sorted({h["profile"].get("group_name") or "" for h in used}, key=lambda g: (not g, g.lower()))
-        if group is not None:
-            used = [h for h in used if (h["profile"].get("group_name") or "") == group]
-        used.sort(key=lambda h: (-len(h["orders"]), h["profile"]["name"].lower()))
-        extra = {}
-        if pick in hist:
-            extra = {"pick_checkouts": lookup.profile_checkouts(store.db, pick),
-                     "pick_address": lookup.profile_address(store.db, pick)}
-        return render_template("profile_orders.html", hist=hist, used=used, pick=hist.get(pick), pick_name=pick, **extra,
-                               sites=sites, groups=groups, site=site, group=group,
-                               unmatched=[o for o in rows if not o["profile_name"]], total_profiles=len(hist))
 
     def background_rescan(label_id, order):
         config = Config.from_env()
@@ -547,7 +500,6 @@ def create_app(db_path=None):
     def label_order(order_id):
         status = request.form.get("status", "")
         store = Store(con())
-        # The Profile orders page sends back=1 to stay where it was.
         back = mobile.back_url()  # stays on the page the fix was made on
         order = store.order(order_id)
         if order and status == "not_an_order":
@@ -626,11 +578,8 @@ def create_app(db_path=None):
                                     " lower(COALESCE(group_name, ''))"):
             sites.setdefault(s_, []).append((g_, n_))
         groups, ungrouped = profilebook.groups(c)
-        profilematch.match_orders(Store(c).db)
-        order_counts = dict(c.execute("SELECT profile_name, COUNT(*) FROM tracked_orders WHERE profile_name IS NOT NULL"
-                                      " GROUP BY profile_name").fetchall())
         addr_labels = {n: lookup.label_of(w) for n, w in drop.profile_addresses(c).items()}
-        return render_template("profiles.html", order_counts=order_counts, addr_labels=addr_labels, email_groups=emailbook.groups(c)[0], rows=rows, bots=sorted(export.templates(c)), groups=groups,
+        return render_template("profiles.html", addr_labels=addr_labels, email_groups=emailbook.groups(c)[0], rows=rows, bots=sorted(export.templates(c)), groups=groups,
                                ungrouped=ungrouped, group=group, site=site, sites=sites, total=c.execute("SELECT COUNT(*) FROM profiles").fetchone()[0],
                                fields=profilebook.DISTRIBUTE_FIELDS, expressions=jigexpr.EXPRESSIONS, addresses=profilebook.saved_addresses(c),
                                states=sorted(A.STATE_NAMES.items()), profiles_json=[dict(p) for p, _, _ in rows],
@@ -720,8 +669,6 @@ def create_app(db_path=None):
             flash("Nothing was deleted: the profile count changed. Try again.")
             return _back_to_profiles()
         c.execute("DELETE FROM profiles")
-        c.execute("UPDATE tracked_orders SET profile_name = NULL, profile_match = NULL, profile_candidates = NULL"
-                  " WHERE COALESCE(profile_manual, 0) = 0")  # hand picks come back when the profile is imported again
         c.commit()
         logger.info("cleared all %d profiles", n)
         flash(f"Deleted all {n} profiles. Your cards and orders are kept; import profiles again on Imports.")
@@ -920,7 +867,6 @@ def create_app(db_path=None):
                 f = request.form
                 site = f.get("site_other", "").strip() if f.get("site") == "other" else f.get("site", "")
                 n = profiles.ingest(c, text, f.get("bot", ""), site, f.get("group", ""))
-                profilematch.match_orders(Store(c).db)  # tie existing orders to the new profiles now
             else:
                 return "unknown", 404
             flash(f"Imported {n} {kind} records")
@@ -980,7 +926,6 @@ def create_app(db_path=None):
             if counts["order"] or counts.get("sale") or counts["botting_expense"]:
                 try:
                     Store(con()).repair_cancels()
-                    profilematch.match_orders(con())
                     from .orderstore import drop_suggested_items
                     drop_suggested_items(con())
                 except Exception:
@@ -1044,8 +989,6 @@ def create_app(db_path=None):
                     n = counts.get("order", 0)
                     resale_state["last"] = (f"Found {n} order email{'s' if n != 1 else ''} with resale items. " if n
                                             else "No new receipts with resale items. ") + summary(counts)
-                    if n:
-                        profilematch.match_orders(con())
                 except Exception as e:
                     logger.exception("resale re-check failed")
                     resale_state["last"] = f"Re-checking failed: {e}"
