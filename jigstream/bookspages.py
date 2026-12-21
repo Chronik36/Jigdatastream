@@ -1,4 +1,4 @@
-"""The Books page: owner money in and out, inventory lots with their cost, and deposits that need a decision."""
+"""The Books page: owner money in and out, what you still hold (orders, at cost), and deposits that need a decision."""
 from datetime import date
 
 from flask import Blueprint, current_app, flash, redirect, render_template, request
@@ -11,7 +11,7 @@ pages = Blueprint("books", __name__)
 def _con():
     c = db.connect(current_app.config["DB_PATH"])
     bank.ensure(c)
-    return books.ensure(sales.ensure(c))
+    return books.setup(sales.ensure(c))
 
 
 def _amount(name):
@@ -69,8 +69,8 @@ def add_lot():
     if not item or not qty or cost is None:
         flash("Enter the item, how many, and what each cost (with tax).")
         return redirect("/books")
-    books.add_lot(_con(), item, qty, cost, request.form.get("date") or None, (request.form.get("note") or "").strip())
-    flash("Added the lot.")
+    books.add_lot(_con(), item, qty, cost, request.form.get("date") or None, store=(request.form.get("store") or "").strip() or "Inventory")
+    flash("Added it as an order. Sales take their cost from it, first bought first sold.")
     return redirect("/books")
 
 

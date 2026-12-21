@@ -65,3 +65,14 @@ def test_upload_route(tmp_path):
     client.post("/books/import", data={"sheet": (io.BytesIO(workbook()), "books.xlsx"), "save": "1"}, content_type="multipart/form-data")
     assert len(books.inventory(db.connect(path))) == 2
     assert "Bring in your bookkeeping workbook" in client.get("/books").get_data(as_text=True)
+
+
+def test_inventory_rows_already_ordered_or_sold_are_not_added(tmp_path):
+    c = bookimport.ensure(db.connect(str(tmp_path / "b.db")))
+    books.add_lot(c, "Sample Booster Box", 4, 50.00, "2026-03-01")  # already an order (say, read from email)
+    data = bookexport.workbook_bytes([("Inventory", [["Item", "Quantity", "Unit cost", "Status"],
+                                                     ["Sample Booster Box", "4", "$50.00", "On hand"],
+                                                     ["Sample Tin", "2", "$12.50", "Sold"]], None, 1)])
+    p = bookimport.plan(bookimport.read_file(data, "books.xlsx"))
+    assert len(p["lots"]) == 1  # the sold row is left out
+    assert bookimport.bring_in(c, p, save=True) == {"lots": 0, "in_person": 0, "channel": 0, "already": 1}

@@ -461,34 +461,41 @@ def _item_cost(order, words):
         score = len(common) / max(1, min(len(words), len(_words(it.get("name")))))
         if len(common) >= 2 and score > best[0]:
             price = it.get("price")
-            if price is None and len(items) == 1:
-                price = order["total"]
+            if price is None and len(items) == 1 and order["total"] is not None:
+                price = round(order["total"] / max(1, int(it.get("quantity") or 1)), 2)  # one unit's cost
             best = (score, price)
     return best
 
 
+def _units(order):
+    items = json.loads(order["items"] or "[]")
+    return max(1, sum(int(i.get("quantity") or 1) for i in items)) if items else 1
+
+
 def link_orders(con):
-    """Tie each sale (not linked by hand) to the most recent earlier order with a matching item that no other
-    sale has claimed, and take its cost from the order."""
-    claimed = {r[0] for r in con.execute("SELECT order_id FROM sales WHERE order_id IS NOT NULL AND link_manual = 1")}
+    """Tie each sale (not linked by hand) to an earlier order with a matching item, first bought first sold: the
+    oldest order that still has a unit left (an order of 6 can pay for 6 sales). The sale takes one unit's cost."""
+    taken = {}
+    for r in con.execute("SELECT order_id FROM sales WHERE order_id IS NOT NULL AND link_manual = 1"):
+        taken[r[0]] = taken.get(r[0], 0) + 1
     orders = [dict(r) for r in con.execute(
         "SELECT id, retailer, order_number, items, total, COALESCE(order_date, substr(last_email_date, 1, 10)) AS day"
         " FROM tracked_orders WHERE COALESCE(shipping_status, '') NOT IN ('cancelled', 'returned', 'refunded',"
-        " 'not_an_order') ORDER BY day DESC")]
-    for s in con.execute("SELECT * FROM sales WHERE link_manual = 0 AND item IS NOT NULL ORDER BY date"):
+        " 'not_an_order') ORDER BY day, id")]
+    for s in con.execute("SELECT * FROM sales WHERE link_manual = 0 AND item IS NOT NULL ORDER BY date, id"):
         words = _words(s["item"])
         if len(words) < 2:
             continue
         pick = None
         for o in orders:
-            if o["id"] in claimed or (s["date"] and o["day"] and o["day"] > s["date"]):
+            if taken.get(o["id"], 0) >= _units(o) or (s["date"] and o["day"] and o["day"] > s["date"]):
                 continue
             score, price = _item_cost(o, words)
             if score >= .6:
                 pick = (o, price)
                 break
         if pick:
-            claimed.add(pick[0]["id"])
+            taken[pick[0]["id"]] = taken.get(pick[0]["id"], 0) + 1
             con.execute("UPDATE sales SET order_id = ?, cost = COALESCE(cost, ?) WHERE id = ?",
                         (pick[0]["id"], pick[1], s["id"]))
     con.commit()

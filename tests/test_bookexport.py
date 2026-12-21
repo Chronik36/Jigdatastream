@@ -32,7 +32,7 @@ def seeded(path):
 def test_workbook_opens_and_has_the_tabs(tmp_path):
     data = bookexport.build(seeded(str(tmp_path / "b.db")))
     tabs = booktrain.read_xlsx(data)  # BotTrack's own reader: the file is well formed
-    assert list(tabs) == ["Monthly P&L", "Sales", "Purchases", "Expenses", "Bank", "Owner money", "Inventory lots", "To review", "Notes"]
+    assert list(tabs) == ["Monthly P&L", "Sales", "Purchases", "Expenses", "Bank", "Owner money", "Inventory", "To review", "Notes"]
     assert any("Sample Vinyl" in r and "105.0" in r for r in tabs["Sales"])
     assert any("Your capital" in r for r in tabs["Owner money"])
     assert any("MOBILE DEPOSIT" in r for r in tabs["To review"])

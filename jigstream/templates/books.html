@@ -6,7 +6,7 @@
 .bk{font-size:12px;color:var(--muted)}
 </style>
 <div class="phead"><h2>Books</h2><div style="display:flex;gap:8px"><a href="/books/quick" class="btn{{'' if on_phone else ' ghost'}}" title="A cash sale or a charge in a few taps">Quick add</a>{% if not on_phone %}<a href="/books/export.xlsx" class="btn" title="Sales, purchases, expenses, bank, owner money and inventory as one Excel file">Export to Excel</a>{% endif %}</div></div>
-<p class="muted">Your own money going in and out of the business, what each purchase lot cost, and deposits that need a decision. A deposit is never a sale until you say so: check deposits are usually your own money. These are bookkeeping labels for your preparer, not tax advice.</p>
+<p class="muted">Your own money going in and out of the business, what you still hold at cost, and deposits that need a decision. A deposit is never a sale until you say so: check deposits are usually your own money. These are bookkeeping labels for your preparer, not tax advice.</p>
 <div class="stats">
 <a class="card" href="#b-owner">Put in by you <b>{{eq.contribution|money}}</b></a>
 <a class="card" href="#b-owner">Taken out by you <b>{{eq.draw|money}}</b></a>
@@ -24,15 +24,18 @@
 <button>Add</button></form>{% endif %}
 <table class="mini"><tr><th>Date</th><th>Kind</th><th>Note</th><th class="num">Amount</th></tr>
 {% for e in entries %}<tr><td>{{e.date}}</td><td>{{e.kind|replace("_"," ")}}</td><td class="bk">{{e.note}}</td><td class="num">{{e.amount|money}}</td></tr>{% else %}<tr><td colspan="4" class="muted">Nothing yet.</td></tr>{% endfor %}</table></section>
-<section class="panel" id="b-lots"><h3 style="margin-top:0">Inventory lots</h3>
+<section class="panel" id="b-lots"><h3 style="margin-top:0">Inventory</h3>
+<p class="muted m">Every order you still hold units of, oldest first. A sale takes its cost from the oldest one (first bought, first sold). Add a buy no email shows here: it becomes an order.</p>
 <form method="post" action="/books/lot" class="bf">
 <label class="wide">Item<input name="item" required placeholder="Booster box"></label>
 <label>Qty<input name="qty" type="number" min="1" required></label>
 <label>Each, with tax<input name="unit_cost" required placeholder="$0.00"></label>
 <label>Bought<input type="date" name="date" value="{{today}}"></label>
-<button>Add lot</button></form>
-<table class="mini"><tr><th>Item</th><th class="num">Bought</th><th class="num">Left</th><th class="num">Each</th><th class="num">Value</th></tr>
-{% for l in lots %}<tr><td>{{l.item}}</td><td class="num">{{l.bought}}</td><td class="num">{{l.left}}</td><td class="num">{{l.unit_cost|money}}</td><td class="num">{{l.value|money}}</td></tr>{% else %}<tr><td colspan="5" class="muted">No lots yet.</td></tr>{% endfor %}</table></section>
+<label>Where<input name="store" placeholder="Store"></label>
+<button>Add buy</button></form>
+<table class="mini"><tr><th>Item</th><th class="num">Left</th><th class="num">Each</th><th class="num">Value</th></tr>
+{% for l in lots[:15] %}<tr><td><a href="/orders#order-{{l.id}}">{{l.item}}</a><div class="bk">{{l.store}} · {{l.day or ""}}</div></td><td class="num">{{l.left}} of {{l.bought}}</td><td class="num">{{l.unit_cost|money}}</td><td class="num">{{l.value|money}}</td></tr>{% else %}<tr><td colspan="4" class="muted">Nothing on hand.</td></tr>{% endfor %}
+{% if lots|length > 15 %}<tr><td colspan="4" class="muted">and {{lots|length - 15}} more (all in the Excel export)</td></tr>{% endif %}</table></section>
 </div>
 <section class="panel" id="b-deposits" style="margin-top:16px"><h3 style="margin-top:0">Deposits to decide</h3>
 {% if gaps %}<p class="muted">Cash deposits no in-person sale explains: {% for d, a in gaps %}{{d}} {{a|money}}{{", " if not loop.last}}{% endfor %}. Add the sale on the In person page if it was one.</p>{% endif %}

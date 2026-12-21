@@ -3,7 +3,8 @@
 Reads an .xlsx (or one tab saved as .csv) in memory and never saves the file. Tabs are recognised by their
 column names, not their names or contents:
 
-- Inventory: Item, Quantity (or Qty), a "unit cost" column  -> inventory lots
+- Inventory: Item, Quantity (or Qty), a "unit cost" column  -> in-person orders (a lot is an order), unless an
+  order of yours already has that item, or the row's status says it was sold
 - In-person sales: Date, a "buyer" column, a "total" column, optional "how ... paid"  -> in-person sales
 - Sales by channel (eBay, Vinted, Mercari, TradePost or any tab named after where you sell): Item, a payout
   or net column, optional sale price, fees, date, status, order number  -> sales
@@ -30,7 +31,9 @@ CHANNELS = {"ebay": "eBay", "vinted": "Vinted", "mercari": "Mercari", "tradepost
 
 
 def ensure(con):
-    books.ensure(con)
+    from .orderstore import Store
+    Store(con)
+    books.setup(con)
     sales.ensure(con)
     con.executescript(SCHEMA)
     return con
@@ -100,10 +103,10 @@ def plan(tabs):
         found = 0
         if kind == "lots":
             ii, qi, ci = _col(header, "item"), _col(header, "quantity", "qty"), _col(header, "unit cost")
-            di = _col(header, "date", "bought")
+            di, sti = _col(header, "date", "bought"), _col(header, "status")
             for r in rows[hi + 1:]:
                 item, qty, cost = _cell(r, ii), money(_cell(r, qi)), money(_cell(r, ci))
-                if not item or SKIP_ITEM.match(item) or not qty or cost is None:
+                if not item or SKIP_ITEM.match(item) or not qty or cost is None or re.search(r"\bsold\b", _cell(r, sti), re.I):
                     continue
                 out["lots"].append({"item": item, "qty": int(qty), "unit_cost": cost, "bought": day(_cell(r, di)), "tab": tab})
                 found += 1
@@ -147,6 +150,18 @@ def _key(kind, row):
     return hashlib.sha256(f"{kind}|{raw}".encode()).hexdigest()
 
 
+def _order_exists(con, item):
+    """An order of yours that already holds this item (read from email or added by hand)."""
+    from . import others
+    others.ensure(con)
+    words = sales._words(item)
+    if len(words) < 2:
+        return False
+    return any(sales._item_cost(o, words)[0] >= .6 for o in con.execute(
+        f"SELECT items, total FROM tracked_orders WHERE {others.MINE} AND COALESCE(shipping_status, '')"
+        " NOT IN ('cancelled', 'returned', 'refunded', 'not_an_order', 'expense', 'sale')"))
+
+
 def _have(con, key):
     return con.execute("SELECT 1 FROM book_imported WHERE key = ?", (key,)).fetchone() is not None
 
@@ -173,14 +188,15 @@ def bring_in(con, p, save=False):
         for row in p[kind]:
             key = _key(kind, row)
             if _have(con, key) or (kind == "channel" and _sale_exists(con, row["platform"], row["date"], row["payout"], row["order_number"])) \
-                    or (kind == "in_person" and _in_person_exists(con, row["date"], row["amount"])):
+                    or (kind == "in_person" and _in_person_exists(con, row["date"], row["amount"])) \
+                    or (kind == "lots" and _order_exists(con, row["item"])):
                 got["already"] += 1
                 continue
             got[kind] += 1
             if not save:
                 continue
             if kind == "lots":
-                ref = books.add_lot(con, row["item"], row["qty"], row["unit_cost"], row["bought"], "from your workbook")
+                ref = books.add_lot(con, row["item"], row["qty"], row["unit_cost"], row["bought"])
             elif kind == "in_person":
                 ref = sales.add(con, {"platform": row["paid_with"], "item": row["item"], "sale_price": row["amount"], "fees": 0,
                                       "payout": row["amount"], "date": row["date"]}, "in_person")

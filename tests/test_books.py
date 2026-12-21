@@ -42,16 +42,37 @@ def test_equity_totals():
     assert t["contribution"] == 1500 and t["capital"] == 300
 
 
-def test_fifo_cost_and_unmatched():
-    c = con()
+def test_lots_are_orders_and_sales_take_cost_first_bought_first_sold(tmp_path):
+    from jigstream import db, sales
+    c = books.setup(sales.ensure(db.connect(str(tmp_path / "b.db"))))
+    old = books.add_lot(c, "Sample Booster Box", 2, 50.00, "2026-03-01", store="Sample Store")
+    new = books.add_lot(c, "Sample Booster Box", 1, 55.00, "2026-04-01")
+    assert c.execute("SELECT account, total FROM tracked_orders WHERE id = ?", (old,)).fetchone()[:] == ("in person", 100.0)
+    for d in ("2026-04-10", "2026-04-11", "2026-04-12"):
+        sales.add(c, {"platform": "Cash", "item": "Sample Booster Box", "payout": 90, "date": d}, "in_person")
+    got = [(s["order_id"], s["cost"]) for s in sorted(sales.rows(c), key=lambda s: s["date"])]
+    assert got == [(old, 50.0), (old, 50.0), (new, 55.0)]  # the older lot is used up first
+    assert books.inventory(c) == []
+
+
+def test_inventory_is_what_orders_still_hold(tmp_path):
+    from jigstream import db, sales
+    c = books.setup(sales.ensure(db.connect(str(tmp_path / "b.db"))))
     books.add_lot(c, "Sample Booster Box", 6, 50.00, "2026-03-01")
-    books.add_lot(c, "Sample Booster Box", 2, 55.00, "2026-04-01")
-    cost, open_ = books.sell(c, 1, "Booster Box", 7)
-    assert open_ == 0 and cost == round(6 * 50 + 55, 2)
-    cost, open_ = books.sell(c, 2, "Booster Box", 2)
-    assert open_ == 1
-    cost, open_ = books.sell(c, 3, "Mystery", 1)
-    assert (cost, open_) == (0.0, 1)
+    sales.add(c, {"platform": "Cash", "item": "Sample Booster Box", "payout": 90, "date": "2026-03-05"}, "in_person")
+    [row] = books.inventory(c)
+    assert (row["bought"], row["left"], row["unit_cost"], row["value"]) == (6, 5, 50.0, 250.0)
+
+
+def test_old_lots_move_to_orders_once(tmp_path):
+    from jigstream import db, sales
+    c = books.ensure(sales.ensure(db.connect(str(tmp_path / "b.db"))))
+    c.execute("INSERT INTO book_lots (item, qty, unit_cost, bought, note) VALUES ('Sample Tin', 3, 10, '2026-02-01', '')")
+    c.commit()
+    books.setup(c)
+    books.setup(c)
+    assert c.execute("SELECT COUNT(*) FROM tracked_orders").fetchone()[0] == 1
+    assert books.inventory(c)[0]["left"] == 3
 
 
 def test_unexplained_cash_deposits():

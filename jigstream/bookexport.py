@@ -1,5 +1,5 @@
 """Books export: one Excel workbook with your sales, purchases, expenses, bank activity, owner money and
-inventory lots, laid out like a hand-kept bookkeeping sheet (monthly P&L, a tab per area, a review list).
+what you still hold, laid out like a hand-kept bookkeeping sheet (monthly P&L, a tab per area, a review list).
 
 Built on this Mac with the standard library only (an .xlsx is a zip of XML) and sent straight to the browser;
 nothing is saved or uploaded. The totals are real Excel formulas, so edits you make in Excel recalculate.
@@ -104,7 +104,7 @@ def build(con, year=None, today=None):
     """The workbook for `year` (or every year) as bytes."""
     sales.ensure(con)
     bank.ensure(con)
-    books.ensure(con)
+    books.setup(con)
     ok = lambda d: bool(d) and (not year or d[:4] == str(year))
     sale_rows = [s for s in sales.rows(con) if s["counted"] != 0 and ok(s["date"])]
     orders = [dict(r) for r in con.execute("SELECT * FROM tracked_orders ORDER BY order_date") if ok(r["order_date"])]
@@ -151,10 +151,10 @@ def build(con, year=None, today=None):
              ["Your capital", "", F(f"C{len(t_eq) + 2}-C{len(t_eq) + 3}", MONEYBOLD)]]
 
     # --- Inventory
-    t_lot = [["Item", "Bought", "Left", "Each", "Value left"]]
+    t_lot = [["Bought", "Store", "Item", "Units", "Left", "Each", "Value left"]]
     for i, l in enumerate(lots, 2):
-        t_lot.append([l["item"], l["bought"], l["left"], M(l["unit_cost"]), F(f"C{i}*D{i}", MONEY)])
-    t_lot.append(["Total", "", "", "", F(f"SUM(E2:E{len(t_lot)})", MONEYBOLD)])
+        t_lot.append([l["day"], l["store"], l["item"], l["bought"], l["left"], M(l["unit_cost"]), F(f"E{i}*F{i}", MONEY)])
+    t_lot.append(["Total", "", "", "", "", "", F(f"SUM(G2:G{len(t_lot)})", MONEYBOLD)])
 
     # --- Monthly P&L (formulas read the Sales and Expenses tabs)
     months = sorted({_month(s["date"]) for s in sale_rows} | {_month(e["date"]) for e in exp})
@@ -195,4 +195,4 @@ def build(con, year=None, today=None):
         ("Monthly P&L", pl, [34] + [13] * (len(months) + 1), 1), ("Sales", t_sales, [11, 14, 40, 12, 10, 12, 12, 12, 12, 16], 1),
         ("Purchases", t_buy, [11, 22, 18, 60, 12, 14, 16], 1), ("Expenses", t_exp, [11, 22, 18, 40, 12], 1),
         ("Bank", t_bank, [11, 22, 50, 16, 9, 12, 10, 22], 1), ("Owner money", t_eq, [14, 16, 14, 50], 1),
-        ("Inventory lots", t_lot, [44, 9, 9, 12, 14], 1), ("To review", t_rev, [14, 60, 14], 1), ("Notes", notes, [110], 1)])
+        ("Inventory", t_lot, [11, 18, 44, 8, 8, 12, 14], 1), ("To review", t_rev, [14, 60, 14], 1), ("Notes", notes, [110], 1)])

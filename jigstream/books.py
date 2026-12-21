@@ -13,9 +13,11 @@ Lessons from a real year of statements, kept here as plain rules so they stay ch
   it reduces that expense instead of counting as income.
 - Vehicle costs are apportioned by a business-use share you set (a mileage log supports it).
 - Cost of goods sold = what the units you sold cost (first bought, first sold), not what you bought.
+  A purchase lot is an order, so every sale takes its cost from orders: one cost basis.
 
 These are bookkeeping classifications, not tax advice; a preparer makes the final call.
 """
+import json
 import re
 from datetime import date, timedelta
 
@@ -46,6 +48,16 @@ ZELLE = re.compile(r"zelle", re.I)
 
 def ensure(con):
     con.executescript(SCHEMA)
+    return con
+
+
+def setup(con):
+    """Tables, plus moving lots saved before lots became orders (runs on page loads; cheap when there are none)."""
+    ensure(con)
+    if con.execute("SELECT 1 FROM book_lots LIMIT 1").fetchone():
+        from .orderstore import Store
+        Store(con)
+        move_lots_to_orders(con)
     return con
 
 
@@ -152,46 +164,57 @@ def recent_buyers(con, limit=8):
                                       " GROUP BY buyer ORDER BY COUNT(*) DESC, MAX(sale_id) DESC LIMIT ?", (limit,))]
 
 
-def add_lot(con, item, qty, unit_cost, bought=None, note=""):
-    ensure(con)
-    cur = con.execute("INSERT INTO book_lots (item, qty, unit_cost, bought, note) VALUES (?,?,?,?,?)",
-                      (item, int(qty), round(float(unit_cost), 2), bought or date.today().isoformat(), note))
-    con.commit()
-    return cur.lastrowid
+IN_PERSON = "in person"  # the account in-person buys are kept under (same as the In person page)
+LEFT_OUT = ("cancelled", "returned", "refunded", "not_an_order", "expense", "sale")
 
 
-def _left(con, lot):
-    used = con.execute("SELECT COALESCE(SUM(qty),0) FROM book_lot_sales WHERE lot_id = ?", (lot["id"],)).fetchone()[0]
-    return lot["qty"] - used
+def add_lot(con, item, qty, unit_cost, bought=None, note="", store="Inventory"):
+    """A lot is an order: what you bought, how many and what each cost. It shows on Orders and In person, and a
+    sale takes its cost from it (first bought, first sold), so there is one cost basis. Returns the order id."""
+    from .orderstore import Store
+    qty, unit = int(qty), round(float(unit_cost), 2)
+    return Store(con).add_order({"retailer": store or "Inventory", "order_date": bought or date.today().isoformat(),
+                                 "items": [{"name": item, "quantity": qty, "price": unit}], "total": round(qty * unit, 2),
+                                 "shipping_status": "delivered", "account": IN_PERSON})
 
 
-def sell(con, sale_id, item, qty):
-    """Take `qty` units of `item` from the oldest lots (first in, first out). Returns (cost, units_unmatched)."""
-    ensure(con)
-    words = [w for w in re.findall(r"[a-z0-9]+", item.lower()) if len(w) > 2]
-    cost, need = 0.0, int(qty)
-    for lot in con.execute("SELECT * FROM book_lots ORDER BY bought, id").fetchall():
-        if need <= 0:
-            break
-        name = lot["item"].lower()
-        if not words or not all(w in name for w in words):
-            continue
-        take = min(need, _left(con, lot))
-        if take > 0:
-            con.execute("INSERT INTO book_lot_sales (lot_id, sale_id, qty) VALUES (?,?,?)", (lot["id"], sale_id, take))
-            cost += take * lot["unit_cost"]
-            need -= take
-    con.commit()
-    return round(cost, 2), need
+def move_lots_to_orders(con):
+    """Lots saved before lots became orders: turn each into an order once. Returns how many moved."""
+    rows = con.execute("SELECT * FROM book_lots").fetchall()
+    for r in rows:
+        add_lot(con, r["item"], r["qty"], r["unit_cost"], r["bought"], r["note"] or "")
+    if rows:
+        con.execute("DELETE FROM book_lots")
+        con.execute("DELETE FROM book_lot_sales")
+        con.commit()
+    return len(rows)
+
+
+def units(order):
+    """How many units an order holds (its items' quantities, 1 each when not given)."""
+    items = json.loads(order["items"] or "[]") if isinstance(order["items"], str) else (order["items"] or [])
+    return max(1, sum(int(i.get("quantity") or 1) for i in items)) if items else 1
 
 
 def inventory(con):
-    ensure(con)
+    """What you still hold: every order of yours, less the units your sales took from it (each sale takes one).
+    Value is at cost. Oldest first."""
+    from . import others
+    others.ensure(con)
+    sold = dict(con.execute("SELECT order_id, COUNT(*) FROM sales WHERE order_id IS NOT NULL GROUP BY order_id").fetchall())
     rows = []
-    for lot in con.execute("SELECT * FROM book_lots ORDER BY bought, id").fetchall():
-        left = _left(con, lot)
-        rows.append({"id": lot["id"], "item": lot["item"], "bought": lot["qty"], "left": left,
-                     "unit_cost": lot["unit_cost"], "value": round(left * lot["unit_cost"], 2)})
+    q = ("SELECT id, retailer, items, total, COALESCE(order_date, substr(last_email_date, 1, 10)) AS day FROM tracked_orders"
+         f" WHERE COALESCE(shipping_status, '') NOT IN ({','.join('?' * len(LEFT_OUT))}) AND {others.MINE} ORDER BY day, id")
+    for o in con.execute(q, LEFT_OUT):
+        n = units(o)
+        left = n - sold.get(o["id"], 0)
+        if left <= 0:
+            continue
+        items = json.loads(o["items"] or "[]")
+        unit = round((o["total"] or 0) / n, 2)
+        rows.append({"id": o["id"], "item": ", ".join(i.get("name") or "" for i in items)[:120] or o["retailer"],
+                     "store": o["retailer"], "day": o["day"], "bought": n, "left": left, "unit_cost": unit,
+                     "value": round(left * unit, 2)})
     return rows
 
 
