@@ -11,7 +11,7 @@
     if (csrf) body.append('csrf', csrf.content);
     fetch('/prefs/theme', {method: 'POST', body: body}).catch(function () {});
     var m = document.querySelector('meta[name=theme-color]');
-    if (m) m.content = t === 'light' ? '#ffffff' : '#0a1230';
+    if (m) m.content = t === 'light' ? '#ffffff' : '#0e152a';
   });
 })();
 </script>

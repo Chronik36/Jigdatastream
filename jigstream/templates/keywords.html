@@ -7,9 +7,9 @@
 .kw-grid .panel{margin:0;min-width:0}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--surface-2);border:1px solid var(--line-2);border-radius:999px;padding:3px 10px;font-size:13px}
-.chip.key{border-color:rgba(61,216,239,.4);color:var(--accent-2)}
-.chip.neg{border-color:rgba(255,107,122,.4);color:var(--red)}
-.chip.pos{border-color:rgba(61,220,132,.4);color:var(--green)}
+.chip.key{border-color:rgba(94,196,214,.4);color:var(--accent-2)}
+.chip.neg{border-color:rgba(230,122,134,.4);color:var(--red)}
+.chip.pos{border-color:rgba(99,201,143,.4);color:var(--green)}
 .chip small{color:var(--muted);font-size:11px}
 .kw-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
 .kw-head h3{margin:0;flex:1}
@@ -49,7 +49,7 @@ plus the + keywords to require and the - keywords that help a monitor skip look-
   <td class="num"><form method="post" action="/keywords/rules/{{r.id}}/delete" style="margin:0"><button class="kw-x" title="Delete rule" aria-label="Delete rule">×</button></form></td></tr>{% endfor %}
   </tbody></table>
 </div>{% endif %}
-{% if error %}<div class="banner" style="border-color:rgba(255,107,122,.45);background:rgba(255,107,122,.08)">{{error}}</div>{% endif %}
+{% if error %}<div class="banner" style="border-color:rgba(230,122,134,.45);background:rgba(230,122,134,.08)">{{error}}</div>{% endif %}
 {% if result %}
 <p class="muted">{{result.word_count}} words read from <a href="{{result.url}}" target="_blank" rel="noopener">{{result.host}}</a>.
 {% if result.thin %}<span style="color:var(--orange)">Very little text came back. This page probably builds itself with JavaScript, so the list below may be incomplete.</span>{% endif %}</p>

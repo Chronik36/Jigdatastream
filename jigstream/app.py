@@ -12,7 +12,7 @@ from . import download_type
 from . import address as A
 from . import downloads
 from . import accountkeys, addresscheck, filevault, backup, bases, dropdays, devmail, jigexpr, ordersheet, peersync, pricecheck, proxylogin, proxysessions, storeaccounts, browsers, undo, others
-from . import (analysis, bankpages, cardcheck, cardlocks, browsertrack, carriers, db, discord, drop, lookup, emailbook, engines, expensepages, export,
+from . import (analysis, bankpages, bookspages, cardcheck, cardlocks, browsertrack, carriers, db, discord, drop, lookup, emailbook, engines, expensepages, export,
                inbox, keywords, logs, manual, mobile, overview, parsers, products, profilebook, profiles, recurring,
                market, packs, proxies, proxyaccounts, rafflewins, otherwins, review, sessionconvert, booktrain, stock, stuck, tasks, tracking, training, updater, wallet, webtrain)
 from .config import Config, format_accounts, save_env
@@ -1469,4 +1469,5 @@ def create_app(db_path=None):
     tasks.register(app, db_path)  # Training page: custom tasks, examples and local fine-tuning
     bankpages.register(app, db_path)  # Bank page: statement imports, Plaid, matching charges
     app.register_blueprint(expensepages.pages)  # Expenses: overview, ledger
+    app.register_blueprint(bookspages.pages)  # Books: owner money, inventory lots, deposits to decide
     return app

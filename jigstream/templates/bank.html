@@ -4,7 +4,7 @@
 .cols{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px}
 .panel h3{margin:0 0 10px}.panel form{margin:0}.panel p{font-size:13px}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}.tabs a{padding:5px 12px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted)}
-.tabs a.on{color:var(--accent);background:var(--accent-soft);border-color:rgba(61,216,239,.35)}
+.tabs a.on{color:var(--accent);background:var(--accent-soft);border-color:rgba(94,196,214,.35)}
 .acct{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}.acct:last-child{border:0}
 .acct .grow{flex:1}.acct form{margin:0}.acct button{padding:3px 10px;font-size:12px}
 td{vertical-align:middle}.m{font-size:13px}.acts{display:flex;gap:4px;flex-wrap:wrap}.acts form{margin:0}.acts button{padding:4px 10px;font-size:12px}
@@ -69,7 +69,7 @@ instead of you downloading files. It takes about 10 minutes to set up.</p>
 <td>{{t.date}}{% if t.pending %} <span class="pill">pending</span>{% endif %}</td>
 <td><b>{{t.description}}</b>{% if t.category %}<div class="muted m">{{t.category}}</div>{% endif %}</td>
 <td class="muted m">{{t.account_name or ""}}</td>
-<td class="num{{' refund' if t.amount < 0}}">{{(-t.amount)|money(t.currency) if t.amount < 0 else t.amount|money(t.currency)}}{% if t.amount < 0 %}<div class="muted m">refund / payment</div>{% endif %}</td>
+<td class="num{{' refund' if t.amount < 0}}">{{(-t.amount)|money(t.currency) if t.amount < 0 else t.amount|money(t.currency)}}{% if t.amount < 0 %}<div class="muted m">{% if t.book_guess in book_labels and t.match_how != "ignored" and not t.match_kind %}<a href="/books#b-deposits" title="A suggestion only: decide on the Books page">{{book_labels[t.book_guess]}}</a>{% else %}refund / payment{% endif %}</div>{% endif %}</td>
 <td class="m">{% if t.match_kind == "order" %}<a href="/orders#order-{{t.match_id}}">{{t.order_retailer}} {{t.order_number or ""}}</a>
 {% if t.order_status %}<span class="pill s-{{t.order_status}}">{{t.order_status|status_label}}</span>{% endif %}
 {% elif t.match_kind == "expense" %}<a href="/expenses">{{t.expense_vendor}}</a> <span class="muted">{{(t.expense_category or "")|replace("_", " ")}}</span>

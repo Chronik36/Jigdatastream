@@ -31,7 +31,7 @@ def splash(title, msg):
         return "data:image/png;base64," + base64.b64encode((here / "static/loader" / name).read_bytes()).decode()
     page = Environment(loader=FileSystemLoader(here / "templates"), autoescape=True).get_template("loader.html")
     body = page.render(logo=image("logo.png"), lines=image("lines.png"), title=title, msg=msg, shown=True)
-    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0a1230}</style>'
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0e152a}</style>'
             f"</head><body>{body}</body></html>")
 
 
@@ -113,7 +113,7 @@ def open_window(url, icon=None, restarted=False):
     if html is None:
         wait_for(url)
     window = webview.create_window("BotTrack", None if html else url + start, html=html or "", width=1360, height=880,
-                                   min_size=(900, 600), background_color="#f3f6fc" if os.environ.get("UI_THEME") == "light" else "#0a1230", text_select=True)
+                                   min_size=(900, 600), background_color="#f3f6fc" if os.environ.get("UI_THEME") == "light" else "#0e152a", text_select=True)
 
     def show_dashboard():
         shown_at = time.time()
