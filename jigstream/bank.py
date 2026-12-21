@@ -73,6 +73,9 @@ def _setup(con):
     # A card used only for botting: its charges with no receipt or order still count as botting spend.
     if "all_botting" not in {r[1] for r in con.execute("PRAGMA table_info(bank_accounts)")}:
         con.execute("ALTER TABLE bank_accounts ADD COLUMN all_botting INTEGER")
+    # Books' guess for money coming in (owner contribution, cash sale candidate, transfer, review). Only a suggestion.
+    if "book_guess" not in {r[1] for r in con.execute("PRAGMA table_info(bank_transactions)")}:
+        con.execute("ALTER TABLE bank_transactions ADD COLUMN book_guess TEXT")
 
 
 def ensure(con):
@@ -443,6 +446,11 @@ def auto_match(con):
                     (best[0], best[1]["id"], tx["id"]))
         matched += 1
     con.commit()
+    try:  # money coming in gets a Books suggestion (never a decision: the Books page asks you)
+        from . import books
+        books.suggest_deposits(con)
+    except Exception:
+        logging.getLogger(__name__).exception("suggesting deposit labels failed")
     try:  # a refund of an order's charge cancels the order (cancels.py)
         from . import cancels
         cancels.reconcile(con)

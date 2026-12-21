@@ -27,7 +27,7 @@ def deposits_to_review(c, limit=60):
     out = []
     for t in c.execute("SELECT * FROM bank_transactions WHERE amount < 0 AND match_kind IS NULL"
                        " AND COALESCE(match_how, '') != 'ignored' ORDER BY date DESC LIMIT ?", (limit,)):
-        out.append(dict(t, amount_in=round(-t["amount"], 2), guess=books.classify_deposit(t["description"], -t["amount"])))
+        out.append(dict(t, amount_in=round(-t["amount"], 2), guess=t["book_guess"] or books.classify_deposit(t["description"], -t["amount"])))
     return out
 
 

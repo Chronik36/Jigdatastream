@@ -69,7 +69,7 @@ instead of you downloading files. It takes about 10 minutes to set up.</p>
 <td>{{t.date}}{% if t.pending %} <span class="pill">pending</span>{% endif %}</td>
 <td><b>{{t.description}}</b>{% if t.category %}<div class="muted m">{{t.category}}</div>{% endif %}</td>
 <td class="muted m">{{t.account_name or ""}}</td>
-<td class="num{{' refund' if t.amount < 0}}">{{(-t.amount)|money(t.currency) if t.amount < 0 else t.amount|money(t.currency)}}{% if t.amount < 0 %}<div class="muted m">refund / payment</div>{% endif %}</td>
+<td class="num{{' refund' if t.amount < 0}}">{{(-t.amount)|money(t.currency) if t.amount < 0 else t.amount|money(t.currency)}}{% if t.amount < 0 %}<div class="muted m">{% if t.book_guess in book_labels and t.match_how != "ignored" and not t.match_kind %}<a href="/books#b-deposits" title="A suggestion only: decide on the Books page">{{book_labels[t.book_guess]}}</a>{% else %}refund / payment{% endif %}</div>{% endif %}</td>
 <td class="m">{% if t.match_kind == "order" %}<a href="/orders#order-{{t.match_id}}">{{t.order_retailer}} {{t.order_number or ""}}</a>
 {% if t.order_status %}<span class="pill s-{{t.order_status}}">{{t.order_status|status_label}}</span>{% endif %}
 {% elif t.match_kind == "expense" %}<a href="/expenses">{{t.expense_vendor}}</a> <span class="muted">{{(t.expense_category or "")|replace("_", " ")}}</span>

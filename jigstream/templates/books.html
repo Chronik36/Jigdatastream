@@ -34,7 +34,7 @@
 <table class="mini"><tr><th>Item</th><th class="num">Bought</th><th class="num">Left</th><th class="num">Each</th><th class="num">Value</th></tr>
 {% for l in lots %}<tr><td>{{l.item}}</td><td class="num">{{l.bought}}</td><td class="num">{{l.left}}</td><td class="num">{{l.unit_cost|money}}</td><td class="num">{{l.value|money}}</td></tr>{% else %}<tr><td colspan="5" class="muted">No lots yet.</td></tr>{% endfor %}</table></section>
 </div>
-<section class="panel" style="margin-top:16px"><h3 style="margin-top:0">Deposits to decide</h3>
+<section class="panel" id="b-deposits" style="margin-top:16px"><h3 style="margin-top:0">Deposits to decide</h3>
 {% if gaps %}<p class="muted">Cash deposits no in-person sale explains: {% for d, a in gaps %}{{d}} {{a|money}}{{", " if not loop.last}}{% endfor %}. Add the sale on the In person page if it was one.</p>{% endif %}
 <table class="mini"><tr><th>Date</th><th>Description</th><th class="num">Amount</th><th>Looks like</th><th></th></tr>
 {% for d in deposits %}<tr><td>{{d.date[:10]}}</td><td>{{d.description}}</td><td class="num">{{d.amount_in|money}}</td><td>{{d.guess|replace("_"," ")}}</td>

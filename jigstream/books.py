@@ -61,6 +61,22 @@ def classify_deposit(description, amount):
     return "review"
 
 
+GUESS_LABELS = {"owner_contribution": "Looks like your own money", "cash_sale_candidate": "Maybe an in-person sale",
+                "transfer": "Looks like a transfer"}
+
+
+def suggest_deposits(con):
+    """Label every new deposit (money in) with what it most likely is. Suggestions only: nothing is matched,
+    booked or hidden until you decide on the Books page. Returns how many were labelled."""
+    rows = con.execute("SELECT id, description, amount FROM bank_transactions"
+                       " WHERE amount < 0 AND book_guess IS NULL").fetchall()
+    for r in rows:
+        con.execute("UPDATE bank_transactions SET book_guess = ? WHERE id = ?",
+                    (classify_deposit(r["description"], -r["amount"]), r["id"]))
+    con.commit()
+    return len(rows)
+
+
 def classify_outflow(description, amount, family_names=(), own_names=()):
     """'owner_draw' for money sent to family, 'transfer' for your own accounts or card payments, else 'review'."""
     d = (description or "").lower()

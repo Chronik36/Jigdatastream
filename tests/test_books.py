@@ -59,3 +59,17 @@ def test_unexplained_cash_deposits():
     deposits = [("2026-03-02", 520.0), ("2026-04-10", 150.0), ("2026-03-20", 60.0), ("2026-04-05", 400.0)]
     left = books.unexplained_cash(deposits, sales, tolerance=40)  # a typed sale can be a rough amount
     assert sorted(left) == [("2026-03-20", 60.0), ("2026-04-05", 400.0)]
+
+
+def test_deposits_get_suggestions_on_import_but_stay_open(tmp_path):
+    from jigstream import bank, db
+    c = books.ensure(bank.ensure(db.connect(str(tmp_path / "b.db"))))
+    c.execute("INSERT INTO bank_accounts (id, name) VALUES (1, 'Checking')")
+    for uid, desc, amt in [("1", "MOBILE DEPOSIT", -200.0), ("2", "ATM CASH DEPOSIT", -80.0), ("3", "ACME STORE", 25.0)]:
+        c.execute("INSERT INTO bank_transactions (uid, account_id, date, description, amount, pending) VALUES (?,1,'2026-03-01',?,?,0)",
+                  (uid, desc, amt))
+    bank.auto_match(c)
+    got = {r["uid"]: (r["book_guess"], r["match_kind"], r["match_how"]) for r in c.execute("SELECT * FROM bank_transactions")}
+    assert got["1"] == ("owner_contribution", None, None) and got["2"] == ("cash_sale_candidate", None, None)
+    assert got["3"][0] is None  # charges are not labelled
+    assert books.equity_totals(c)["contribution"] == 0  # a suggestion books nothing

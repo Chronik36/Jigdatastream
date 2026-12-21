@@ -8,7 +8,7 @@ from datetime import date
 from flask import Blueprint, Response, flash, jsonify, redirect, render_template, request, url_for
 
 from . import download_type
-from . import bank, db, plaid
+from . import bank, books, db, plaid
 from .extract import EXPENSE_CATEGORIES
 
 logger = logging.getLogger("jigstream.bankpages")
@@ -74,7 +74,7 @@ def bank_page():
     account = request.args.get("account", type=int)
     return render_template("bank.html", rows=bank.transactions(c, show, account), stats=bank.stats(c), show=show,
                            shows=SHOW, account=account, accounts=bank.accounts(c), plaid=plaid.settings(c),
-                           items=plaid.items(c), plaid_state=plaid.state, categories=EXPENSE_CATEGORIES)
+                           items=plaid.items(c), plaid_state=plaid.state, categories=EXPENSE_CATEGORIES, book_labels=books.GUESS_LABELS)
 
 
 @pages.get("/bank/export.csv")

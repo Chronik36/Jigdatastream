@@ -30,3 +30,15 @@ def test_books_page_and_deposit_flow(tmp_path):
     client.post("/books/equity", data={"kind": "draw", "amount": "1,500", "note": "household"})
     page = client.get("/books").get_data(as_text=True)
     assert "$300.00" in page and "$1,500.00" in page
+
+
+def test_bank_page_shows_the_books_suggestion(tmp_path):
+    path = str(tmp_path / "b.db")
+    client = create_app(path).test_client()
+    c = bank.ensure(db.connect(path))
+    c.execute("INSERT INTO bank_accounts (id, name) VALUES (1, 'Checking')")
+    c.execute("INSERT INTO bank_transactions (uid, account_id, date, description, amount, pending) VALUES ('1',1,'2026-03-01','MOBILE DEPOSIT',-200,0)")
+    c.commit()
+    bank.auto_match(c)
+    page = client.get("/bank").get_data(as_text=True)
+    assert "Looks like your own money" in page and "/books#b-deposits" in page
