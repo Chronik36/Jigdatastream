@@ -129,11 +129,6 @@ The token is saved only on this Mac.</p>
 {% if is_developer or not keys_on %}<h3 id="keys">Account keys</h3>
 <p>Make the keys people need to use BotTrack. <a href="{{url_for('accountkeys.keys_page')}}">Account keys</a></p>{% endif %}
 
-<h3 id="colors">Colors</h3>
-<p>How BotTrack looks on this computer and your phone. The sun and moon switch in the top bar flips between Light and the dark one you pick here.</p>
-<form method="post" action="/prefs/theme" style="display:flex;gap:8px;flex-wrap:wrap"><input type="hidden" name="back" value="1">
-{% for t, label in [("dark", "Navy"), ("green", "Dark green"), ("light", "Light")] %}<button name="theme" value="{{t}}" class="{{'' if ui_theme == t else 'ghost'}}">{{label}}{{" ✓" if ui_theme == t}}</button>{% endfor %}</form>
-
 <h3 id="storage">Storage</h3>
 <p>See how much room BotTrack takes and free what it doesn't need. <a href="{{url_for('storage.page')}}">Storage</a></p>
 
