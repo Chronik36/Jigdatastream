@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% block body %}
+<style>
+.bgrid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px;margin-top:16px}
+.bf{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:14px}.bf label{display:flex;flex-direction:column;gap:4px;font-size:12px;min-width:0}
+.bf input,.bf select{width:100%;margin:0}.bf .wide{grid-column:1/-1}td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.bk{font-size:12px;color:var(--muted)}
+</style>
+<div class="phead"><h2>Books</h2><a href="/books/export.xlsx" class="btn" title="Sales, purchases, expenses, bank, owner money and inventory as one Excel file">Export to Excel</a></div>
+<p class="muted">Your own money going in and out of the business, what each purchase lot cost, and deposits that need a decision. A deposit is never a sale until you say so: check deposits are usually your own money. These are bookkeeping labels for your preparer, not tax advice.</p>
+<div class="stats">
+<a class="card" href="#b-owner">Put in by you <b>{{eq.contribution|money}}</b></a>
+<a class="card" href="#b-owner">Taken out by you <b>{{eq.draw|money}}</b></a>
+<a class="card" href="#b-owner">Your capital <b>{{eq.capital|money}}</b></a>
+<a class="card" href="#b-owner">Loans owed <b>{{(eq.loan_in - eq.loan_repaid)|money}}</b></a>
+<a class="card" href="#b-lots">Inventory on hand <b>{{lots|sum(attribute="value")|money}}</b></a>
+</div>
+<div class="bgrid2">
+<section class="panel" id="b-owner"><h3 style="margin-top:0">Owner money</h3>
+<form method="post" action="/books/equity" class="bf">
+<label>Date<input type="date" name="date" value="{{today}}"></label>
+<label>Kind<select name="kind">{% for k in kinds %}<option value="{{k}}">{{k|replace("_"," ")|capitalize}}</option>{% endfor %}</select></label>
+<label>Amount<input name="amount" required placeholder="$0.00"></label>
+<label class="wide">Note<input name="note" placeholder="e.g. paycheck put into the business account"></label>
+<button>Add</button></form>
+<table class="mini"><tr><th>Date</th><th>Kind</th><th>Note</th><th class="num">Amount</th></tr>
+{% for e in entries %}<tr><td>{{e.date}}</td><td>{{e.kind|replace("_"," ")}}</td><td class="bk">{{e.note}}</td><td class="num">{{e.amount|money}}</td></tr>{% else %}<tr><td colspan="4" class="muted">Nothing yet.</td></tr>{% endfor %}</table></section>
+<section class="panel" id="b-lots"><h3 style="margin-top:0">Inventory lots</h3>
+<form method="post" action="/books/lot" class="bf">
+<label class="wide">Item<input name="item" required placeholder="Booster box"></label>
+<label>Qty<input name="qty" type="number" min="1" required></label>
+<label>Each, with tax<input name="unit_cost" required placeholder="$0.00"></label>
+<label>Bought<input type="date" name="date" value="{{today}}"></label>
+<button>Add lot</button></form>
+<table class="mini"><tr><th>Item</th><th class="num">Bought</th><th class="num">Left</th><th class="num">Each</th><th class="num">Value</th></tr>
+{% for l in lots %}<tr><td>{{l.item}}</td><td class="num">{{l.bought}}</td><td class="num">{{l.left}}</td><td class="num">{{l.unit_cost|money}}</td><td class="num">{{l.value|money}}</td></tr>{% else %}<tr><td colspan="5" class="muted">No lots yet.</td></tr>{% endfor %}</table></section>
+</div>
+<section class="panel" style="margin-top:16px"><h3 style="margin-top:0">Deposits to decide</h3>
+{% if gaps %}<p class="muted">Cash deposits no in-person sale explains: {% for d, a in gaps %}{{d}} {{a|money}}{{", " if not loop.last}}{% endfor %}. Add the sale on the In person page if it was one.</p>{% endif %}
+<table class="mini"><tr><th>Date</th><th>Description</th><th class="num">Amount</th><th>Looks like</th><th></th></tr>
+{% for d in deposits %}<tr><td>{{d.date[:10]}}</td><td>{{d.description}}</td><td class="num">{{d.amount_in|money}}</td><td>{{d.guess|replace("_"," ")}}</td>
+<td><form method="post" action="/books/deposit/{{d.id}}" style="display:flex;gap:6px"><button name="as" value="contribution">My own money</button><button name="as" value="skip" class="ghost">Not a sale</button></form></td></tr>
+{% else %}<tr><td colspan="5" class="muted">No open deposits.</td></tr>{% endfor %}</table></section>
+{% endblock %}
