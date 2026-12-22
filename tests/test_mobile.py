@@ -364,3 +364,89 @@ def test_other_websites_cannot_post_to_bottrack_on_the_mac(tmp_path, monkeypatch
     r = c.get("/")
     assert r.headers["X-Frame-Options"] == "SAMEORIGIN" and r.headers["X-Content-Type-Options"] == "nosniff"
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+def test_phone_link_check_tells_a_dead_tunnel_from_a_working_one():
+    import urllib.error
+    from jigstream import tunnel
+
+    class Ok:
+        def close(self):
+            pass
+
+    def answer(result):
+        def get(req, timeout=None):
+            if isinstance(result, Exception):
+                raise result
+            return Ok()
+        return get
+
+    url = "https://quiet-river-words.trycloudflare.com"
+    assert tunnel.link_works(url, get=answer(None)) is True
+    assert tunnel.link_works(url, get=answer(urllib.error.HTTPError(url, 404, "nf", {}, None))) is True
+    assert tunnel.link_works(url, get=answer(urllib.error.HTTPError(url, 530, "1033", {}, None))) is False
+    assert tunnel.link_works(url, get=answer(urllib.error.URLError("[Errno 8] nodename nor servname provided"))) is False
+    assert tunnel.link_works(url, get=answer(urllib.error.HTTPError(url, 502, "bad gateway", {}, None))) is None
+    assert tunnel.link_works(url, get=answer(urllib.error.URLError("timed out"))) is None
+
+
+def test_phone_link_starts_again_when_it_stops_answering(tmp_path, monkeypatch):
+    from jigstream import tunnel
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "logs").mkdir()
+    old, new = "https://old-dead-words.trycloudflare.com", "https://fresh-new-words.trycloudflare.com"
+    started, announced, clock = [], [], [1000.0]
+
+    def start(port):
+        started.append(port)
+        tunnel.LOG.write_text(f"INF |  {new if len(started) > 1 else old}  |\n")
+        return 100 + len(started)
+
+    monkeypatch.setattr(tunnel, "_start", start)
+    monkeypatch.setattr(tunnel, "_alive", lambda pid: bool(pid))
+    monkeypatch.setattr(tunnel, "_kill", lambda pid: None)
+    monkeypatch.setattr(tunnel, "announce", lambda url: announced.append(url))
+    monkeypatch.setattr(tunnel, "link_works", lambda url: url != old)
+    monkeypatch.setattr(tunnel, "internet_up", lambda: True)
+    monkeypatch.setattr(tunnel.time, "time", lambda: clock[0])
+
+    def sleep(_):
+        clock[0] += 200
+        if len(announced) >= 2:
+            tunnel._gen[0] += 1  # ends the watcher
+
+    monkeypatch.setattr(tunnel.time, "sleep", sleep)
+    tunnel._gen[0] += 1
+    tunnel._watch(8765, tunnel._gen[0])
+    assert announced == [old, new]
+    assert tunnel.state["url"] == new and len(started) == 2
+
+
+def test_phone_link_is_left_alone_without_internet(tmp_path, monkeypatch):
+    from jigstream import tunnel
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "logs").mkdir()
+    started, clock, loops = [], [1000.0], [0]
+
+    def start(port):
+        started.append(port)
+        tunnel.LOG.write_text("INF |  https://quiet-river-words.trycloudflare.com  |\n")
+        return 101
+
+    monkeypatch.setattr(tunnel, "_start", start)
+    monkeypatch.setattr(tunnel, "_alive", lambda pid: bool(pid))
+    monkeypatch.setattr(tunnel, "announce", lambda url: None)
+    monkeypatch.setattr(tunnel, "link_works", lambda url: False)
+    monkeypatch.setattr(tunnel, "internet_up", lambda: False)
+    monkeypatch.setattr(tunnel.time, "time", lambda: clock[0])
+
+    def sleep(_):
+        clock[0] += 200
+        loops[0] += 1
+        if loops[0] > 10:
+            tunnel._gen[0] += 1
+
+    monkeypatch.setattr(tunnel.time, "sleep", sleep)
+    tunnel._gen[0] += 1
+    tunnel._watch(8765, tunnel._gen[0])
+    assert started == [8765]

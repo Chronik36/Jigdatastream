@@ -26,6 +26,7 @@ import subprocess
 import tarfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -38,6 +39,12 @@ SHA256 = {"arm64": "529a07089ac2d46762578389230fa148e5cb6ce2689200fc006956864042
 URL = re.compile(r"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com")
 NTFY = "https://ntfy.sh/"
 ANNOUNCE_EVERY = 6 * 3600  # ntfy.sh keeps messages for 12 hours
+# cloudflared can keep running while its quick tunnel is gone (after the Mac sleeps or the network
+# drops for a while Cloudflare may drop the address): phones then get Cloudflare error 1033/530 and the
+# QR code points nowhere. So every few minutes BotTrack calls its own link; after a few misses in a row,
+# while the internet itself works, it starts cloudflared again for a fresh address.
+CHECK_EVERY, CHECK_GRACE, MISSES_TO_RESTART = 120, 45, 3
+INTERNET = "https://www.cloudflare.com/cdn-cgi/trace"
 
 # Kept in BotTrack's data folder (the working directory of the Mac app).
 BIN, STATE, LOG = Path("bin/cloudflared"), Path("tunnel.json"), Path("logs/tunnel.log")
@@ -140,8 +147,52 @@ def ensure(port):
     threading.Thread(target=_watch, args=(port, _gen[0]), daemon=True).start()
 
 
+def link_works(url, get=urllib.request.urlopen):
+    """True when a request through the link reaches BotTrack (any answer from BotTrack counts, even 404),
+    False when Cloudflare says the tunnel is gone or the address doesn't exist any more, None when unsure."""
+    try:
+        get(urllib.request.Request(url + "/m/manifest.webmanifest", headers={"User-Agent": "BotTrack link check"}),
+            timeout=20).close()
+        return True
+    except urllib.error.HTTPError as e:
+        # 530 (error 1033) = no tunnel behind the address; 502/504 = BotTrack itself didn't answer.
+        return False if e.code == 530 else True if e.code < 500 else None
+    except urllib.error.URLError as e:
+        reason = str(getattr(e, "reason", e)).lower()
+        if "name" in reason or "nodename" in reason or "resolve" in reason or "getaddrinfo" in reason:
+            return False  # the address is no longer in DNS (or there's no internet, checked separately)
+        return None
+    except Exception:
+        return None
+
+
+def internet_up(get=urllib.request.urlopen):
+    try:
+        get(INTERNET, timeout=15).close()
+        return True
+    except Exception:
+        return False
+
+
+def _restart(pid, port):
+    """Throw away a dead link and start a new one (a new address, posted to the phones' topic)."""
+    if pid and _alive(pid):
+        _kill(pid)
+        for _ in range(20):
+            if not _alive(pid):
+                break
+            time.sleep(0.25)
+    try:
+        LOG.unlink()  # so the old, dead address isn't read back from it
+    except OSError:
+        pass
+    state.update(status="starting", url="")
+    return _start(port)
+
+
 def _watch(port, gen):
     pid, announced, last_post, wait = None, "", 0, 5
+    checked, misses, seen_at, checked_url = 0.0, 0, 0.0, ""
     saved = _saved()
     if saved.get("port") == port and _alive(saved.get("pid")):
         pid = saved["pid"]
@@ -162,6 +213,22 @@ def _watch(port, gen):
                 if url != announced or time.time() - last_post > ANNOUNCE_EVERY:
                     announce(url)
                     announced, last_post = url, time.time()
+                now = time.time()
+                if url != checked_url:
+                    checked_url, seen_at, misses = url, now, 0
+                if now - seen_at > CHECK_GRACE and now - checked > (30 if misses else CHECK_EVERY):
+                    checked = now
+                    ok = link_works(url)
+                    if ok is False and internet_up():
+                        misses += 1
+                        logger.warning("the phone link isn't answering (%s of %s)", misses, MISSES_TO_RESTART)
+                        if misses >= MISSES_TO_RESTART:
+                            logger.warning("the phone link stopped working; starting a new one")
+                            pid, misses = _restart(pid, port), 0
+                    elif ok:
+                        if misses:
+                            logger.info("the phone link answers again")
+                        misses = 0
         except Exception as e:  # no internet, or the download failed: try again a bit later
             logger.warning("phone link problem: %s", e)
             state.update(status="error", error=str(e))
