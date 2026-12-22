@@ -88,7 +88,7 @@
   <input type="hidden" name="back" value="1">
   {% if o.for_other %}<p class="small wide"><b>Not your order</b>{% if o.for_other != "Someone else" %} (for {{o.for_other}}){% endif %}. It's left out of your spend, order counts and market value.</p>
   <div class="wide os-forbtns"><button name="scope" value="mine" class="ghost">It's my order</button></div>
-  <p class="muted small wide">Or name who it's for:</p>{% else %}<p class="muted small wide">Checked this out for someone else? It stays listed with a "Not mine" tag, but leaves your spend, order counts, drop-day totals, Profit goal and market value. Undo brings it back.</p>{% endif %}
+  <p class="muted small wide">Or name who it's for:</p>{% else %}<p class="muted small wide">Checked this out for someone else? It's taken out of BotTrack and stays out, also when its emails are read again. Not my orders lists it, with It's mine to bring it back.</p>{% endif %}
   <label class="wide">Who for<input name="who" value="{{o.for_other or ''}}" list="os-people" maxlength="60" placeholder="Their name (optional)"></label>
   <datalist id="os-people">{% for p in people %}<option value="{{p}}">{% endfor %}</datalist>
   <button>Save</button>

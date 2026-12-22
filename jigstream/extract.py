@@ -223,6 +223,26 @@ FOOD_ITEMS = re.compile(
     r"combo meal|kids meal|appetizers?|entr[eé]es?|extra sauce|no onions?|well done)\b", re.I)
 
 
+# Ready-for-pickup wording: retail stores say it too, so it only counts with food items next to it.
+FOOD_PICKUP = re.compile(r"\b(ready for (pick ?up|pickup)|ready to (pick ?up|be picked up)|pick ?up time|order ahead|"
+                         r"mobile order|curbside)\b", re.I)
+MEAL_WORDS = re.compile(r"\b(value meal|combo|meal|soda|coke|diet coke|sprite|pepsi|dr\.? pepper|fountain drinks?|soft drinks?|hot dogs?|french fries)\b", re.I)
+# Words of retail things that share a food word ("Frozen" dolls, poker chips, a coffee maker, a pizza oven).
+NOT_FOOD = re.compile(r"\b(toys?|dolls?|figures?|figurines?|plush|cards?|booster|box|set|packs?|tins?|games?|lego|"
+                      r"funko|books?|shirts?|tee|hoodie|shoes?|sneakers?|maker|machine|oven|cutter|bins?|case|kit|"
+                      r"bundle|collection|blind bag|keychain|squishy|squishmallow|needoh|console|controller|edition)\b",
+                      re.I)
+
+
+def food_items_only(result):
+    """Whether every item the model read is restaurant food (a burger, fries, a latte, a combo meal), with no carrier
+    tracking: dinner that got past the wording checks. Needs at least one item; any other item keeps it an order."""
+    items = [i.get("name") or "" for i in (result.get("items") or []) if isinstance(i, dict)]
+    if not items or result.get("tracking_number"):
+        return False
+    return all(n.strip() and (FOOD_ITEMS.search(n) or MEAL_WORDS.search(n)) and not NOT_FOOD.search(n) for n in items)
+
+
 def food_order(email):
     """Whether the email is a food or restaurant order (delivery app, takeout, a restaurant's own ordering),
     which BotTrack leaves out of Orders. Judged from wording, so it works for any app or restaurant."""
@@ -233,7 +253,7 @@ def food_order(email):
         return True
     foods = {m.group(0).lower().rstrip("s") for m in FOOD_ITEMS.finditer(text)}
     place, courier = bool(FOOD_PLACE.search(text)), bool(FOOD_COURIER.search(text))
-    return (place and (courier or len(foods) >= 2)) or (courier and len(foods) >= 2)
+    return (place and (courier or len(foods) >= 2)) or ((courier or FOOD_PICKUP.search(text)) and len(foods) >= 2)
 
 
 # Grocery orders (delivery, pickup or an in-store receipt of everyday food) are left out too, unless they name a

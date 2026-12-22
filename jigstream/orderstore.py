@@ -128,6 +128,7 @@ CREATE INDEX IF NOT EXISTS tracked_orders_tracking ON tracked_orders (tracking_n
 CREATE INDEX IF NOT EXISTS tracked_orders_profile ON tracked_orders (profile_name);
 CREATE INDEX IF NOT EXISTS expenses_date ON expenses (date);
 CREATE INDEX IF NOT EXISTS labels_order ON labels (order_id);
+CREATE INDEX IF NOT EXISTS training_examples_message ON training_examples (message_id);
 """
 
 
@@ -313,7 +314,13 @@ class Store:
                               "shipping_status": "cancelled", "estimated_delivery": None}
                     kind = "order"
         if kind == "order":
+            from . import others
+            if others.blocked(self.db, email, result):  # an order you said isn't yours stays out
+                others.block_mail(self.db, email, result)
+                self.record_email(email, "not_mine")
+                return
             self._save_order(email, result)
+            others.apply_to_email(self.db, email)  # to an account email or profile that's someone else's: out
             # read again as an order (a receipt with resale items once filed as supplies): one email, one kind
             self.db.execute("DELETE FROM expenses WHERE message_id = ?", (email.message_id,))
         elif kind == "botting_expense":
@@ -329,6 +336,10 @@ class Store:
             from . import sales
             sales.save_email(self.db, email, result)
         self.record_email(email, kind)
+        if kind in ("order", "botting_expense"):
+            from .fresh import apply_for  # hand fixes kept from before a fresh start go back on
+            if apply_for(self.db, email.message_id):
+                self.db.commit()
 
     def _find_order(self, result, email):
         if result["order_number"]:
