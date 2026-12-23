@@ -37,8 +37,15 @@ def test_delivery_notice_never_gets_an_items_price_as_its_total():
     assert r["total"] is None and r["items"][0]["price"] == 39.99  # the item's price is real, the total isn't
     r = normalize({"kind": "order", "retailer": "Target", "order_number": "102000000000001"}, e)
     assert r["total"] is None  # not guessed from the only price either
-    labelled = email("Your package has shipped", ARRIVED + "\nOrder total: $43.29")
-    assert normalize({"kind": "order", "retailer": "Target", "total": 43.29}, labelled)["total"] == 43.29
+    # A shipment's Total is that box's share (Amazon splits orders), so only the confirmation gives the total.
+    shipped = email("Shipped 1 item: Toys", "Order # 113-0000000-0000001\nTotal 12.18 USD")
+    assert normalize({"kind": "order", "retailer": "Amazon", "total": 12.18}, shipped)["total"] is None
+
+
+def test_amounts_written_like_amazon_does():
+    from jigstream.extract import find_total
+    assert find_total("Order # 113-0000000-0000001\nGrand Total: 41.9 USD") == 41.9
+    assert find_total("Grand Total: 122.39999999999999 USD") == 122.4
 
 
 def test_confirmation_keeps_its_total_and_unshown_prices_are_dropped():

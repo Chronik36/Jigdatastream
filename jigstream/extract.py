@@ -293,7 +293,7 @@ def botting_signals(email):
 TOTAL_LINE = re.compile(r"(amount (paid|charged|due)|total( paid| charged| due| amount)?|grand total|order total|"
                         r"you paid|payment amount|charged|paid)\b", re.I)
 MONEY_VALUE = re.compile(r"(?:(?:US|CA|A)?[$\u00a3\u20ac]\s?(\d[\d,]*(?:\.\d{1,2})?)|"
-                         r"\b(\d[\d,]*(?:[.,]\d{2})?)\s?(?:USD|EUR|GBP|CAD|[$\u00a3\u20ac])(?![\w\d])|"
+                         r"(?<![\d.,])(\d[\d,]*(?:\.\d+|,\d{2})?)\s?(?:USD|EUR|GBP|CAD|[$\u00a3\u20ac])(?![\w\d])|"
                          r"\b(?:USD|EUR|GBP|CAD)\s?(\d[\d,]*(?:\.\d{1,2})?))")
 
 NOT_A_CHARGE = re.compile(r"\b(reminder|past due|overdue|unpaid|due (soon|on|date)|upcoming (payment|invoice|renewal)|"
@@ -306,7 +306,7 @@ def _amount_of(m):
     raw = next(g for g in m.groups() if g)
     if re.fullmatch(r"\d{1,3}(\.\d{3})*,\d{2}|\d+,\d{2}", raw):  # 110,00 or 1.234,50 (European)
         raw = raw.replace(".", "").replace(",", ".")
-    return float(raw.replace(",", ""))
+    return round(float(raw.replace(",", "")), 2)  # Amazon writes "41.9 USD" and "122.39999999999999 USD"
 
 
 def find_total(text, guess=True):
@@ -413,7 +413,10 @@ CONFIRMATION = re.compile(r"\b(order (confirm\w*|received|placed)|thanks? (you )
 
 # Other news about an order that isn't what it cost: a cancel (whole or one item), a delay, a new delivery date.
 OTHER_NOTICE = re.compile(r"\bcancel+(ed|ation|ing)?\b|\bdelay(ed)?\b|\bnew (estimated )?delivery date\b|"
-                          r"\b(running|arrive) late\b|\blater than expected\b|\bhad to cancel\b", re.I)
+                          r"\b(running|arrive) late\b|\blater than expected\b|\bhad to cancel\b|"
+                          r"\barrives? (today|tomorrow|soon)\b|\bdelivery estimate\b|\bapproval required\b|"
+                          r"\breview\b|\bmeet your expectations\b|\breturn (request|label|started|received)\b|"
+                          r"\bdrop-?off\b|\bupdate your payment\b|\brefund(ed)?\b", re.I)
 
 
 def shipping_notice(email, label=None):
@@ -530,8 +533,8 @@ def normalize(data, email):
         kind = "other"  # a reminder or renewal notice, not money spent
     notice = kind == "order" and shipping_notice(email, data.get("_book_label"))
     if kind in ("botting_expense", "order"):
-        if notice:  # only a labelled Total line: any other price in a shipping notice is an item's
-            total = find_total(email.body, guess=False)
+        if notice:  # as on your bookkeeping sheet, only the order confirmation says what an order cost: a
+            total = None  # shipment's Total is that box's share, and any other price is an item's
         else:
             total = find_total(email.body) if total is None else check_total(total, email.body)
     if kind == "sale" and NOT_A_SALE.search(f"{email.subject}\n{(email.body or '')[:1500]}") \
@@ -614,7 +617,7 @@ def normalize(data, email):
     from .grounding import ground_order, address_shown, name_shown
     from . import rulefields
     rules = rulefields.read(email)
-    if rules["total"] is not None and (not notice or rules["sum_ok"]) \
+    if rules["total"] is not None and not notice \
             and (total is None or (rules["sum_ok"] and round(total, 2) != rules["total"])):
         total = rules["total"]
     address, name = _str(data.get("shipping_address")), _str(data.get("shipping_name"))

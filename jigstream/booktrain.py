@@ -429,11 +429,11 @@ def score(tabs, llm=None, limit=None, misses=60):
     rules alone (no AI). Returns {"fields": {name: [right, scored]}, "emails": n, "misses": [...]}. Runs on this
     Mac; nothing is kept."""
     from types import SimpleNamespace
-    from .extract import _normalize, cancel_signal, extract, find_order_number, shipping_notice
+    from .extract import MONEY_VALUE, _normalize, cancel_signal, extract, find_order_number, shipping_notice
     from .stuck import _number
     orders = orders_of(tabs)
-    fields = {k: [0, 0] for k in ("order number", "total", "status", "items")}
-    out, n = [], 0
+    fields = {k: [0, 0] for k in ("order number", "total", "status") + (("items",) if llm else ())}
+    out, n, cut = [], 0, 0
 
     def mark(field, ok, e, want, got):
         fields[field][1] += 1
@@ -457,18 +457,21 @@ def score(tabs, llm=None, limit=None, misses=60):
         notice = shipping_notice(e, e.label)
         want_total = None if notice else known["total"]
         got = r.get("total")
-        mark("total", (got is None and want_total is None) or (got is not None and want_total is not None
+        if want_total is not None and not MONEY_VALUE.search(e.body):
+            cut += 1  # the sheet kept only the start of this email, and no amount is in it: nothing to read
+        else:
+            mark("total", (got is None and want_total is None) or (got is not None and want_total is not None
                                                                and abs(got - want_total) < 0.01),
-             e, want_total, got)
+                 e, want_total, got)
         cancel = e.label == "cancelled" or (e.label is None and cancel_signal(e) == "cancelled")
         mark("status", (r.get("shipping_status") == "cancelled") == cancel, e,
              "cancelled" if cancel else "not cancelled", r.get("shipping_status"))
-        if known["items"] and not notice:
+        if llm and known["items"] and not notice:
             want_words = _words(" ".join(i["name"] for i in items_of(known["items"])))
             got_words = _words(" ".join((i.get("name") or "") for i in r.get("items") or []))
             mark("items", len(want_words & got_words) * 2 >= min(len(want_words), 6), e, known["items"][:80],
                  ", ".join((i.get("name") or "")[:40] for i in r.get("items") or [])[:80])
-    return {"fields": fields, "emails": n, "misses": out}
+    return {"fields": fields, "emails": n, "misses": out, "cut_short": cut}
 
 
 # ---- subject shapes and rules ----
