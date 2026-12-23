@@ -1,4 +1,12 @@
-"""Orders you checked out for someone else: shown with a "For <name>" tag, left out of your own numbers.
+"""Orders you checked out for someone else: taken out of BotTrack, and kept out.
+
+jacob 2026-12-22: an order marked "Not my order" leaves BotTrack altogether, in every user's BotTrack. It's taken
+out of Orders (remove_theirs), and its emails, order number and the order itself are kept in not_mine_orders, so a
+later sync, quick check or fresh start never brings it back (blocked). The Not my orders page lists them, with
+"It's mine" to put one back.
+
+(Before that, marked orders stayed listed with a "For <name>" tag and were only left out of your own numbers. The
+tag code below still decides WHO an order is for; remove_theirs then takes it out.)
 
 An order is someone else's when you mark it so on its sheet, or when it went to an account email (the To address,
 or the inbox it came in) or a bot profile you said belongs to someone else. Rules live in for_others; each order keeps
@@ -42,7 +50,114 @@ def _setup(con):
 
 
 def ensure(con):
-    return db.setup_once(con, "others", _setup)
+    db.setup_once(con, "others", _setup)
+    db.setup_once(con, "not_mine", lambda c: c.executescript(NOT_MINE_SCHEMA))
+    return con
+
+
+# Orders taken out as not yours: the row as it was (for It's mine), and what keeps it out (its emails, its number).
+NOT_MINE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS not_mine_orders (id INTEGER PRIMARY KEY, who TEXT, retailer TEXT, order_number TEXT,
+    number_key TEXT, message_ids TEXT, row TEXT, removed_at TEXT);
+CREATE INDEX IF NOT EXISTS not_mine_orders_number ON not_mine_orders (number_key);
+CREATE TABLE IF NOT EXISTS not_mine_mail (message_id TEXT PRIMARY KEY, removed_id INTEGER);
+"""
+
+
+def _number_key(number):
+    return re.sub(r"[^a-z0-9]", "", (number or "").lower())
+
+
+def remove_theirs(con, ids=None):
+    """Take every order marked someone else's (or only `ids`) out of BotTrack and keep it out. Returns how many."""
+    import json
+    from . import fresh
+    ensure(con)
+    where = "COALESCE(for_other, '') != ''"
+    if ids is not None:
+        if not ids:
+            return 0
+        where += " AND id IN (%s)" % ",".join(str(int(i)) for i in ids)
+    rows = [dict(r) for r in con.execute(f"SELECT * FROM tracked_orders WHERE {where}")]
+    if not rows:
+        return 0
+    for r in rows:
+        mids = json.loads(r.get("message_ids") or "[]")
+        cur = con.execute("INSERT INTO not_mine_orders (who, retailer, order_number, number_key, message_ids, row,"
+                          " removed_at) VALUES (?,?,?,?,?,?,?)",
+                          (r["for_other"], r["retailer"], r["order_number"], _number_key(r["order_number"]) or None,
+                           json.dumps(mids), json.dumps(r), now()))
+        con.executemany("INSERT OR REPLACE INTO not_mine_mail (message_id, removed_id) VALUES (?, ?)",
+                        [(m, cur.lastrowid) for m in mids])
+    gone = [r["id"] for r in rows]
+    fresh.let_go(con, gone)
+    con.execute("DELETE FROM tracked_orders WHERE id IN (%s)" % ",".join(str(i) for i in gone))
+    con.commit()
+    logger.info("%d order(s) not yours taken out of BotTrack", len(gone))
+    return len(gone)
+
+
+def blocked(con, email, result=None):
+    """Whether this email belongs to an order you said isn't yours: one of its emails, or the same order number."""
+    ensure(con)
+    if con.execute("SELECT 1 FROM not_mine_mail WHERE message_id = ?", (email.message_id,)).fetchone():
+        return True
+    key = _number_key((result or {}).get("order_number"))
+    return bool(len(key) >= 4 and con.execute("SELECT 1 FROM not_mine_orders WHERE number_key = ?", (key,)).fetchone())
+
+
+def block_mail(con, email, result):
+    """A later email (shipped, delivered) of an order taken out: kept out with it."""
+    key = _number_key((result or {}).get("order_number"))
+    row = con.execute("SELECT id FROM not_mine_orders WHERE number_key = ?", (key,)).fetchone() if key else None
+    con.execute("INSERT OR IGNORE INTO not_mine_mail (message_id, removed_id) VALUES (?, ?)",
+                (email.message_id, row[0] if row else None))
+
+
+def apply_to_email(con, email):
+    """After an email was saved as an order: when that order is someone else's by your account or profile marks
+    (or a raffle win you said isn't yours), it goes out at once, not at the next Orders visit."""
+    ensure(con)
+    if not con.execute("SELECT 1 FROM for_others LIMIT 1").fetchone():
+        return 0
+    import json
+    row = con.execute("SELECT id, recipient_email, account, profile_name, for_other_manual FROM tracked_orders"
+                      " WHERE message_ids LIKE ?", ("%" + json.dumps(email.message_id) + "%",)).fetchone()
+    if not row or row["for_other_manual"]:
+        return 0
+    who = who_by_rule(_index(con), row["recipient_email"], row["account"], row["profile_name"])
+    if not who:
+        return 0
+    con.execute("UPDATE tracked_orders SET for_other = ? WHERE id = ?", (who, row["id"]))
+    return remove_theirs(con, [row["id"]])
+
+
+def removed(con):
+    ensure(con)
+    return [dict(r) for r in con.execute("SELECT id, who, retailer, order_number, removed_at FROM not_mine_orders"
+                                         " ORDER BY removed_at DESC")]
+
+
+def put_back(con, removed_id):
+    """It's mine after all: the order comes back as it was, yours, and its emails are no longer kept out."""
+    import json
+    ensure(con)
+    row = con.execute("SELECT * FROM not_mine_orders WHERE id = ?", (removed_id,)).fetchone()
+    if not row:
+        return None
+    order = json.loads(row["row"])
+    order.pop("id", None)
+    order.update(for_other=None, for_other_manual=1)  # yours by hand: the rules don't take it again
+    have = {r[1] for r in con.execute("PRAGMA table_info(tracked_orders)")}
+    order = {k: v for k, v in order.items() if k in have}
+    if con.execute("SELECT 1 FROM tracked_orders WHERE merge_key = ?", (order.get("merge_key"),)).fetchone():
+        order["merge_key"] = f"{order.get('merge_key')}:back{removed_id}"
+    cur = con.execute(f"INSERT INTO tracked_orders ({', '.join(order)}) VALUES ({', '.join('?' * len(order))})",
+                      list(order.values()))
+    con.execute("DELETE FROM not_mine_mail WHERE removed_id = ?", (removed_id,))
+    con.execute("DELETE FROM not_mine_orders WHERE id = ?", (removed_id,))
+    con.commit()
+    return cur.lastrowid
 
 
 def now():
@@ -103,6 +218,7 @@ def apply(con):
             changed += 1
     if changed:
         con.commit()
+    remove_theirs(con)  # someone else's: out of BotTrack
     return changed
 
 
@@ -137,6 +253,8 @@ def set_order(con, order_id, who):
         con.execute("UPDATE tracked_orders SET for_other = ?, for_other_manual = 1 WHERE id = ?",
                     (clean_who(who) if who else None, order_id))
         con.commit()
+        if who:
+            remove_theirs(con, [order_id])
 
 
 def mark(con, kind, item_id, who):
@@ -217,7 +335,7 @@ def order_for_other(order_id):
     else:
         who = clean_who(f.get("who"))
         set_order(c, order_id, who)
-        said = f"Marked for {who}: left out of your spend, counts and market value."
+        said = "Not your order: taken out of BotTrack. Not my orders has It's mine if you change your mind."
         email = o.get("recipient_email") or o.get("account")
         if scope == "email" and norm_email(email):
             n = add_rule(c, "email", email, who)
@@ -257,6 +375,14 @@ def rule_delete():
     return redirect(_back())
 
 
+@bp.post("/others/<int:removed_id>/mine")
+def mine_after_all(removed_id):
+    c = _con()
+    oid = put_back(c, removed_id)
+    flash("It's back in Orders as yours." if oid else "That order is already back.")
+    return redirect(f"/orders#order-{oid}" if oid else "/others")
+
+
 @bp.get("/others")
 def page():
     c = _con()
@@ -265,4 +391,4 @@ def page():
     by_hand = c.execute("SELECT COUNT(*) FROM tracked_orders WHERE for_other_manual = 1"
                         " AND COALESCE(for_other, '') != ''").fetchone()[0]
     return render_template("others.html", rules=rules(c), people=people(c), kinds=KINDS, profiles=profiles,
-                           by_hand=by_hand)
+                           by_hand=by_hand, removed=removed(c))

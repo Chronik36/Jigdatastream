@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from . import resale, sales
-from .extract import MONEY, extract, food_kind, looks_like_purchase, platforms_named, purchase_proof, resale_hits
+from .extract import MONEY, extract, food_items_only, food_kind, looks_like_purchase, platforms_named, purchase_proof, resale_hits
 from .llm import LLMError, from_config as llm_for
 from .mail import bottrack_own, fetch_emails, newest_emails
 from . import packs
@@ -60,7 +60,47 @@ def quiet_senders(db):
             other[a] = other.get(a, 0) + 1
         else:
             useful.add(a)
-    return {a for a, n in other.items() if n >= QUIET_AFTER and a not in useful}
+    out = {a for a, n in other.items() if n >= QUIET_AFTER and a not in useful}
+    from . import fresh
+    out |= {a for a in fresh.quiet(db) if a not in useful}  # quiet before the last fresh start
+    # The same ad sent to many forwarding addresses (iCloud Hide My Email gives every alias its own sender, so
+    # "Target <alias@icloud.com>" never repeats): the same store name and subject, only ever "not relevant".
+    ads, kept = {}, set()
+    for r in db.execute("SELECT sender, subject, kind FROM emails WHERE kind IN ('other', 'order', 'botting_expense', 'sale')"):
+        key = ad_key(r["sender"], r["subject"])
+        if r["kind"] == "other":
+            ads[key] = ads.get(key, 0) + 1
+        else:
+            kept.add(key)
+    return out | {k for k, n in ads.items() if n >= QUIET_AFTER and k not in kept}
+
+
+def ad_key(sender, subject):
+    """The store's name and the subject, so one ad sent through many forwarding addresses counts as one sender."""
+    name = (sender or "").split("<")[0].strip().strip('"').lower()
+    domain = sender_address(sender).rsplit("@", 1)[-1]
+    return ("ad", f"{name}|{domain}", re.sub(r"\s+", " ", (subject or "").strip().lower()))
+
+
+def hand_answer(db, message_id):
+    """What you said this email is, when you corrected it (an Inbox label or a status fix), newest first. Read again
+    after a fresh start, it's saved as you said, not as the AI guesses."""
+    row = db.execute("SELECT corrected FROM training_examples WHERE message_id = ? AND corrected IS NOT NULL"
+                     " ORDER BY created_at DESC, id DESC LIMIT 1", (message_id,)).fetchone()
+    if row:
+        try:
+            answer = json.loads(row[0])
+        except (TypeError, ValueError):
+            answer = None
+        if isinstance(answer, dict) and answer.get("kind"):
+            return answer
+    row = db.execute("SELECT label FROM inbox_labels WHERE message_id = ?", (message_id,)).fetchone()
+    if row:
+        from .inbox import LABELS
+        target = LABELS.get(row[0], (None, {}))[1]
+        if target.get("kind") == "other":
+            return dict(target)
+    return None
 
 
 # Left out of the log line for each email, so logs sent to the developer never carry names or addresses.
@@ -75,20 +115,27 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
         counts["skipped"] += 1
         return
     seller = bool(platforms_named(email, platforms))  # a selling app's payout or trade-in reads differently
+    hand = hand_answer(store.db, email.message_id) if email.message_id else None
     if seller and MONEY.search(f"{email.subject}\n{email.body[:20000]}"):
         quiet = ()
-    elif not looks_like_purchase(email):
+    elif not looks_like_purchase(email) and not hand:
         store.record_email(email, "skipped")
         counts["skipped"] += 1
         logger.debug("skipped (no price or tracking): %s | %s", email.sender, email.subject[:80])
         return
-    if not seller and (food := food_kind(email)) and not resale_hits(email, words):  # dinner or groceries
+    if not seller and not hand and (food := food_kind(email)) and not resale_hits(email, words):  # dinner or groceries
         store.record_email(email, "skipped")
         counts["skipped"] += 1
         logger.info("skipped (%s order): %s | %s", food, email.sender, email.subject[:80])
         return
-    if quiet and sender_address(email.sender) in quiet and not TRANSACTIONAL.search(email.subject or "") \
-            and not (resale_hits(email, words) and purchase_proof(email)):
+    if hand and hand.get("kind") == "other":  # you said it isn't an order: no need to ask the model
+        store.record_email(email, "other")
+        counts["other"] += 1
+        logger.debug("not an order (your label): %s | %s", email.sender, email.subject[:80])
+        return hand
+    if quiet and not hand and not (resale_hits(email, words) and purchase_proof(email)) and (
+            (sender_address(email.sender) in quiet and not TRANSACTIONAL.search(email.subject or ""))
+            or (ad_key(email.sender, email.subject) in quiet and not purchase_proof(email))):
         store.record_email(email, "skipped")
         counts["skipped"] += 1
         logger.debug("skipped (sender only sends ads): %s | %s", email.sender, email.subject[:80])
@@ -109,6 +156,21 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
             raise LLMError(f"The local model failed on {ERROR_STREAK} emails in a row; stopping this sync. Last: {e}")
         return
     counts.pop("streak", None)
+    if not hand and not seller and result.get("kind") == "order" and food_items_only(result) \
+            and not resale_hits(email, words):  # every item is food: dinner or groceries the wording didn't show
+        store.record_email(email, "skipped")
+        counts["skipped"] += 1
+        logger.info("skipped (food items only): %s | %s", email.sender, email.subject[:80])
+        return
+    if hand:  # your correction wins over what the model says now
+        from .extract import normalize
+        if hand.get("kind") != result.get("kind"):
+            result = normalize(hand, email)
+        else:
+            result = dict(result)
+            for k in ("shipping_status", "category", "platform", "sale_price", "fees", "payout"):
+                if hand.get(k) is not None:
+                    result[k] = hand[k]
     store.save(email, result)
     counts[result["kind"]] = counts.get(result["kind"], 0) + 1
     logger.info("%s in %.1fs: %s | %s -> %s", result["kind"], time.monotonic() - started, email.sender,
@@ -430,7 +492,9 @@ def clean_food_orders(config, store, stop=None, opener=None):
             except Exception as e:
                 logger.warning("couldn't re-open an order email to check it's not a food order: %s", e)
                 email = None
-            kind = food_kind(email) if email is not None and not resale_hits(email, words) else None
+            kind = (food_kind(email) or ("food" if food_items_only({"items": json.loads(o.get("items") or "[]"),
+                                                              "tracking_number": o.get("tracking_number")}) else None)) \
+                if email is not None and not resale_hits(email, words) else None
             if not kind:  # can't tell, or a real order: leave it
                 why = None
                 break
@@ -446,7 +510,7 @@ def clean_food_orders(config, store, stop=None, opener=None):
 
 
 # Raise the number when the check learns something new, so saved orders are gone through again (v2: groceries).
-FOOD_CLEANED = "food_cleaned_v2"
+FOOD_CLEANED = "food_cleaned_v3"  # v3: orders whose items are all food
 
 
 def summary(counts):

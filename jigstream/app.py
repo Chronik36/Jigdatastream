@@ -20,6 +20,7 @@ from .extract import STATUSES, carrier_for
 from .llm import from_config as llm_for, installed_models
 from . import mailserver, msauth
 from . import search
+from . import fresh
 from .mail import check_login, readable
 from .orderstore import Store
 from .sync import find_sales, quick_check as quick_check_inboxes, run_sync, summary
@@ -89,6 +90,7 @@ def create_app(db_path=None):
     app.register_blueprint(move.bp)
     from . import storage
     app.register_blueprint(storage.bp)
+    app.register_blueprint(fresh.bp)
     app.register_blueprint(packs.bp)
     app.register_blueprint(sessionconvert.bp)
     app.register_blueprint(rafflewins.bp)
@@ -522,7 +524,7 @@ def create_app(db_path=None):
             logger.info("order %s marked %s by hand", order_id, status)
             flash(f"{order['retailer'] or 'That order'} {order['order_number'] or ''} is "
                   + ("yours again: back in your numbers." if status == "mine"
-                     else "not yours: it stays listed with a tag, but it's out of your spend, counts and market value."))
+                     else "not yours: taken out of BotTrack. Not my orders has It's mine if you change your mind."))
             return redirect(back or url_for("orders") + f"#order-{order_id}")
         if not order or status not in STATUSES:
             flash("Couldn't save that status.")
@@ -1005,6 +1007,7 @@ def create_app(db_path=None):
     app.start_sync = start_sync
     app.quick_check = quick_check
     app.stop_sync = stop_sync
+    app.mail_lock = mail_lock  # Start fresh (fresh.py) clears only while no email is being read
     app.pause_sync_for_update = pause_sync_for_update
     app.sync_state = sync_state  # the phone's Update button checks it too
 

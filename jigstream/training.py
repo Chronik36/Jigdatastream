@@ -37,6 +37,9 @@ EXAMPLE_CHARS = 2500  # keep prompt examples short; local models have limited ro
 
 
 def about_status(email, status):
+    if status == "cancelled":  # the same test the sync uses: an item-only cancel isn't a cancelled order
+        from .extract import cancel_signal
+        return cancel_signal(email) == "cancelled"
     pattern = STATUS_WORDS.get(status)
     return bool(pattern and re.search(pattern, f"{email.subject}\n{email.body[:3000]}", re.I))
 

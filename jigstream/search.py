@@ -72,6 +72,7 @@ PAGES = [
     ("Account keys", "/keys", "Setup", "license keys access"),
     ("Key requests", "/keys/requests", "Setup", "allow ignore access requests license"),
     ("Storage", "/setup#storage", "Setup", "disk space free up"),
+    ("Start fresh", "/fresh", "Setup", "clear reset resync wipe read again start over accuracy"),
     ("Your other computers", "/setup#computers", "Setup", "windows pc sync link"),
     ("Phone access", "/setup#phone", "Setup", "phone qr code pair connect iphone android"),
     ("Training mode", "/setup#training", "Setup", "training mode"),

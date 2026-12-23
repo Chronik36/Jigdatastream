@@ -1,0 +1,60 @@
+{% extends "base.html" %}{% block body %}
+<p><a href="/setup">← Setup</a></p>
+<h2 style="margin:6px 0">Start fresh</h2>
+<p class="muted">Clear what BotTrack read from your email and read it all again with today's rules. What you taught it stays, and your fixes go
+back on their orders as their emails are read again.</p>
+
+{% if state.running %}
+<section class="panel" style="margin:14px 0"><b id="fresh-step">{{state.step}}</b>
+<p class="muted small">You can keep using BotTrack. Orders come back as the sync reads each email.</p></section>
+<script>setTimeout(function(){location.reload()}, 3000)</script>
+{% endif %}
+{% if state.error %}<section class="panel" style="margin:14px 0"><b>{{state.error}}</b></section>{% endif %}
+{% if state.last %}<section class="panel" style="margin:14px 0"><b>Done.</b> {{state.last}}</section>
+{% elif last %}<p class="muted small">Last fresh start: {{last.at[:10]}}.</p>{% endif %}
+
+<section class="panel" style="margin:14px 0">
+<h3 style="margin-top:0">What happens</h3>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
+<div><b>Cleared</b><br>{{plan.orders}} orders, {{plan.expenses}} expenses and {{plan.sales}} sales read from {{plan.emails}} emails</div>
+<div><b>Read again</b><br>Each inbox from the start: the last year, or the whole mailbox</div>
+<div><b>Kept</b><br>{{plan.fixes}} hand fixes, {{plan.corrections}} corrections, {{plan.inbox_labels}} inbox labels, and everything you typed in</div>
+</div>
+<details style="margin-top:10px"><summary>Everything that stays</summary>
+<p class="small">Inbox sign-ins and settings, {{plan.orders_kept}} orders, {{plan.expenses_kept}} expenses and {{plan.sales_kept}} sales you added by hand,
+profiles, cards, proxies, store accounts, browsers, bank charges, Discord checkouts (Drops), raffle wins and their Bought ticks, Books,
+products, market prices, base addresses and the AI model.</p>
+<p class="small">Hand fixes are the statuses and prices you set, "Not mine", "address is fine", Put back, review verdicts, and charges,
+raffle wins and sales you linked to an order by hand. Each one goes back on its order when that order's email is read again.
+An email you labelled on the Inbox page is read as you labelled it, not as the AI guesses.</p>
+<p class="small">Undo history is cleared, because it points at the old orders.</p></details>
+</section>
+
+<section class="panel" style="margin:14px 0">
+<h3 style="margin-top:0">Tidy what BotTrack learned{% if plan.findings %} ({{plan.findings|length}}){% endif %}</h3>
+{% if plan.findings %}
+<p>These lessons are wrong, out of date or contradicted by a newer one. They're dropped when you start fresh, or now on their own.</p>
+<details><summary>See them</summary>
+{% for f in plan.findings %}<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line, #2a3550)"><b>{{f.what}}</b><br><span class="muted">{{f.why}}</span></div>{% endfor %}
+</details>
+<form method="post" action="{{url_for('fresh.tidy')}}" style="margin-top:8px"><input type="hidden" name="csrf" value="{{csrf_token()}}">
+<button class="ghost">Drop them now, clear nothing</button></form>
+{% else %}<p class="muted">Nothing to tidy. Every lesson agrees with your rules and with each other.</p>{% endif %}
+</section>
+
+{% if not state.running %}
+<section class="panel" style="margin:14px 0">
+<h3 style="margin-top:0">Start fresh</h3>
+<form method="post" action="{{url_for('fresh.start')}}" style="display:flex;gap:8px;flex-wrap:wrap"
+ data-confirm="Clear everything read from your email and read it all again? A backup is saved first.">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+{% if not has_password %}<input type="password" name="password" placeholder="Password for the backup ({{min_password}}+ characters)" minlength="{{min_password}}" required autocomplete="new-password" style="flex:1;min-width:220px">{% endif %}
+<input name="confirm" placeholder='Type "start fresh"' required autocomplete="off" style="flex:1;min-width:180px">
+<label class="small" style="flex-basis:100%"><input type="checkbox" name="whole" value="1"> Read the whole mailbox, not just the last year (takes much longer)</label>
+<label class="small" style="flex-basis:100%"><input type="checkbox" name="forget" value="1"> Also forget my corrections and training (start the AI from zero too)</label>
+<button class="danger">Back up, clear and read again</button></form>
+<p class="muted small">A locked backup named "BotTrack before fresh start (date)" is saved in {{where}} first{% if has_password %}, with your backup password{% endif %}.
+Backups > Restore brings everything back. If you've linked another computer, it clears too.</p>
+</section>
+{% endif %}
+{% endblock %}

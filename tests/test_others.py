@@ -28,37 +28,38 @@ def _app(tmp_path, monkeypatch):
     return app, con
 
 
-def test_marking_one_order_leaves_it_out_of_the_numbers(tmp_path, monkeypatch):
+def _gone(con, oid):
+    return Store(con).order(oid) is None
+
+
+def test_marking_one_order_takes_it_out_and_its_mine_brings_it_back(tmp_path, monkeypatch):
+    # jacob 2026-12-22: Not my order takes the order out of BotTrack, not just out of the numbers.
     app, con = _app(tmp_path, monkeypatch)
     mine = _order(con, 1, total=40.0)
     theirs = _order(con, 2, total=60.0)
     c = app.test_client()
     r = c.post(f"/orders/{theirs}/for-other", data={"who": "Sam Example", "scope": "order"})
     assert r.status_code in (302, 303)
-    o = Store(con).order(theirs)
-    assert o["for_other"] == "Sam Example" and o["for_other_manual"] == 1
+    assert _gone(con, theirs)
     stats = Store(con).stats()
     assert stats["order_count"] == 1 and stats["order_total"] == 40.0
-    assert stats["others"] == 1 and stats["others_total"] == 60.0
     s = overview.summary(con, "2026")
-    assert s["orders"] == 1 and s["spend"] == 40.0 and s["others"] == 1
+    assert s["orders"] == 1 and s["spend"] == 40.0
     assert sales.month_numbers(con, "2026-11")["bought"] == 40.0
     assert [h["order_id"] for h in market.held(con)] == [mine]
-    page = c.get("/orders?day=all").get_data(as_text=True)
-    assert "For Sam Example" in page and "Not mine <b>" in page
-    listed = c.get("/orders?show=others").get_data(as_text=True)
-    assert f'id="order-{theirs}"' in listed and f'id="order-{mine}"' not in listed
-    spent = c.get("/orders?show=spent").get_data(as_text=True)
-    assert f'id="order-{theirs}"' not in spent and f'id="order-{mine}"' in spent
-    sheet = c.get(f"/orders/{theirs}/sheet").get_data(as_text=True)
-    assert "For Sam Example" in sheet and 'value="mine"' in sheet
-    # It's mine puts it back, and the rules can't take it away again.
-    c.post(f"/orders/{theirs}/for-other", data={"scope": "mine"})
+    page = c.get("/others").get_data(as_text=True)
+    assert "It's mine" in page and "1002" in page
+    removed = others.removed(con)[0]
+    assert removed["who"] == "Sam Example"
+    c.post(f"/others/{removed['id']}/mine")
     assert Store(con).stats()["order_count"] == 2
-    assert not Store(con).order(theirs)["for_other"]
+    back = [o for o in Store(con).orders() if o["order_number"] == "1002"][0]
+    assert not back["for_other"] and back["for_other_manual"] == 1
+    others.apply(con)  # the rules can't take it away again
+    assert Store(con).order(back["id"])
 
 
-def test_account_and_profile_rules_cover_every_order_and_hand_picks_win(tmp_path, monkeypatch):
+def test_account_and_profile_rules_take_every_order_out(tmp_path, monkeypatch):
     app, con = _app(tmp_path, monkeypatch)
     a = _order(con, 1, recipient_email="friend.one@gmail.com")
     b = _order(con, 2, recipient_email="friendone+drop@gmail.com")  # same Gmail inbox: dots and +tags don't matter
@@ -66,26 +67,17 @@ def test_account_and_profile_rules_cover_every_order_and_hand_picks_win(tmp_path
     _order(con, 4)
     c = app.test_client()
     c.post(f"/orders/{a}/for-other", data={"who": "Alex", "scope": "email"})
-    assert Store(con).order(b)["for_other"] == "Alex" and not Store(con).order(b)["for_other_manual"]
+    assert _gone(con, a) and _gone(con, b)
     c.post(f"/orders/{p}/for-other", data={"who": "", "scope": "profile"})
-    assert Store(con).order(p)["for_other"] == others.SOMEONE
+    assert _gone(con, p)
     assert Store(con).stats()["order_count"] == 1
-    # A new order to that account later is someone else's as soon as Orders opens.
+    # A new order to that account later leaves as soon as Orders opens.
     later = _order(con, 5, recipient_email="Friend.One@gmail.com")
     c.get("/orders?day=all")
-    assert Store(con).order(later)["for_other"] == "Alex"
-    # Said "it's mine" on one: the account rule leaves it alone. Automatic hands it back to the rule.
-    c.post(f"/orders/{b}/for-other", data={"scope": "mine"})
-    others.apply(con)
-    assert not Store(con).order(b)["for_other"]
-    c.post(f"/orders/{b}/for-other", data={"scope": "auto"})
-    assert Store(con).order(b)["for_other"] == "Alex"
+    assert _gone(con, later)
     page = c.get("/others").get_data(as_text=True)
     assert "Alex" in page and "friendone@gmail.com" in page and "Made Up Profile" in page
-    # Removing the rule counts them as yours again.
-    c.post("/others/rule/delete", data={"kind": "email", "value": "friendone@gmail.com"})
-    assert Store(con).order(later)["for_other"] is None
-    assert Store(con).order(a)["for_other"] == "Alex"  # marked on its own sheet: stays
+    assert {r["who"] for r in others.removed(con)} == {"Alex", others.SOMEONE}
 
 
 def test_not_my_order_from_any_status_picker(tmp_path, monkeypatch):
@@ -97,13 +89,8 @@ def test_not_my_order_from_any_status_picker(tmp_path, monkeypatch):
     assert 'value="not_mine"' in page  # the tap-to-fix status picker on every page
     assert 'value="not_mine"' in c.get("/tracking").get_data(as_text=True)
     c.post(f"/orders/{theirs}/label", data={"status": "not_mine", "back": "1"})
-    o = Store(con).order(theirs)
-    assert o["for_other"] == others.SOMEONE and o["shipping_status"] == "ordered"  # the shipping status is untouched
+    assert _gone(con, theirs)
     assert Store(con).stats()["order_total"] == 40.0
-    assert "Not mine" in c.get("/orders?day=all").get_data(as_text=True)
-    assert 'value="mine"' in c.get(f"/orders/{theirs}/sheet").get_data(as_text=True)
-    c.post(f"/orders/{theirs}/label", data={"status": "mine", "back": "1"})
-    assert not Store(con).order(theirs)["for_other"] and Store(con).stats()["order_total"] == 100.0
     assert mine
 
 
@@ -138,10 +125,9 @@ def test_not_my_win_takes_its_order_along(tmp_path, monkeypatch):
     con.execute("UPDATE raffle_wins SET order_id = ?, order_by_hand = 1 WHERE id = ?", (o, wid))  # matched to its order later
     con.commit()
     others.apply(con)
-    assert Store(con).order(o)["for_other"] == others.SOMEONE
+    assert _gone(con, o)
+    assert rafflewins.rows(con)[0]["order_id"] is None
     assert "Not mine" in c.get("/raffles").get_data(as_text=True)
-    c.post(f"/raffles/{wid}/mine", data={"mine": "1"}, headers={"X-Requested-With": "fetch"})
-    assert not rafflewins.rows(con)[0]["for_other"] and not Store(con).order(o)["for_other"]
 
 
 def test_raffle_wins_on_someone_elses_account_carry_the_tag(tmp_path, monkeypatch):
@@ -152,7 +138,7 @@ def test_raffle_wins_on_someone_elses_account_carry_the_tag(tmp_path, monkeypatc
     r = c.post("/others/rule", data={"kind": "email", "value": "fake.friend@icloud.com", "who": "Jo"},
                headers={"X-Requested-With": "fetch"})
     assert r.get_json()["ok"] and r.get_json()["changed"] == 1
-    assert Store(con).order(o)["for_other"] == "Jo"
+    assert _gone(con, o)
     assert rafflewins.rows(con)[0]["for_other"] == "Jo"
     page = c.get("/raffles").get_data(as_text=True)
     assert "For Jo" in page and "show=others" in page  # older account marks still work

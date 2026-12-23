@@ -137,3 +137,24 @@ class SyncTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_orders_whose_items_are_all_food_stay_out():
+    from jigstream.extract import food_items_only
+    assert food_items_only({"items": [{"name": "Double Cheeseburger"}, {"name": "Large Fries"}, {"name": "Medium Coke"}]})
+    assert not food_items_only({"items": [{"name": "Double Cheeseburger"}, {"name": "Made Up Trading Card Box"}]})
+    assert not food_items_only({"items": [{"name": "Chicken Sandwich"}], "tracking_number": "1Z999AA10123456784"})
+    assert not food_items_only({"items": []})
+
+
+def test_restaurant_pickup_wording_with_food_items():
+    from jigstream.extract import food_order
+    from tests.test_orders import mail
+    assert food_order(mail("Your order is ready for pickup", body="2 Spicy Chicken Sandwich, 1 Fries. Total $14.20"))
+    assert not food_order(mail("Your order is ready for pickup", body="1 Made Up Booster Box. Total $54.20"))
+
+
+def test_retail_items_with_food_words_stay_orders():
+    from jigstream.extract import food_items_only
+    for name in ("Disney Frozen Doll", "Pizza Oven", "Coffee Maker", "Made Up Chicken Plush", "Burger Squishmallow"):
+        assert not food_items_only({"items": [{"name": name}]}), name
