@@ -32,6 +32,20 @@ The file is read on this Mac and not kept; only the rules and the cancelled orde
   Partial cancels never cancel an order.</p>
 </form>
 
+{% if scored and scored.emails %}{% set s = scored %}
+<section class="panel bs" id="b-score">
+<h3 style="margin:0">How BotTrack reads your sheet's own emails</h3>
+<div class="stats">{% for k, v in s.fields.items() %}<a class="card" href="#b-score-miss">{{k|capitalize}} right
+<b>{{v[0]}} of {{v[1]}}</b></a>{% endfor %}</div>
+<p class="muted small" style="margin:0">{{s.emails}} emails on the sheet that name one of its orders, read by BotTrack's rules (no AI) and
+checked against the order tabs: the total should come only from the confirmation, every other email gives none.
+For the AI too, run <code>python -m jigstream.booktrain SHEET.xlsx --score --ai 200</code> on this Mac.</p>
+{% if s.misses %}<details id="b-score-miss"><summary>Where it got it wrong</summary>
+{% for m in s.misses %}<div class="ln"><span class="pill">{{m.field}}</span> <small class="muted">{{m.store}}</small> {{m.subject}}
+<small class="muted">sheet: {{m.want if m.want is not none else "none"}} · read: {{m.got if m.got is not none else "none"}}</small></div>{% endfor %}</details>{% endif %}
+</section>
+{% endif %}
+
 {% if compared %}{% set c = compared %}
 <section class="panel bs" id="b-orders">
 <h3 style="margin:0">Your sheet's orders against BotTrack's</h3>

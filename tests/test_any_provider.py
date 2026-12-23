@@ -64,7 +64,7 @@ class OtherIMAP:
             assert args[0] is None, "no Gmail X-GM-RAW on other servers"
             criteria = args[1]
             self.searches.append((self.folder, criteria))
-            if self.refuse_keywords and "TEXT" in criteria:
+            if self.refuse_keywords and ("TEXT" in criteria or "SUBJECT" in criteria):
                 raise mail.imaplib.IMAP4.error("SEARCH command error: BAD [Too many search terms]")
             if criteria.startswith("HEADER Message-ID"):
                 wanted = criteria.split(" ", 2)[2].strip('"')
@@ -156,7 +156,7 @@ def test_detect_follows_mx_then_settings_list_then_guesses():
 
 def test_gmail_search_words_become_imap_search():
     q = mail.imap_criteria(DEFAULT_QUERY)
-    assert q.startswith("OR TEXT \"order\" OR TEXT \"shipped\"") and 'TEXT "paid out"' in q
+    assert q.startswith('OR SUBJECT "order" OR SUBJECT "ordered"') and 'SUBJECT "paid out"' in q and 'FROM "target"' in q
     assert "in:" not in q and "spam" not in q.lower()
     assert mail.imap_criteria("from:nike cancelled") == '(FROM "nike" TEXT "cancelled")'
     assert mail.imap_criteria('{subject:"selected in the drawing" label:raffle-wins}') == \
@@ -176,14 +176,14 @@ def test_sync_reads_every_mail_folder_with_junk_last(other):
     assert all(e.account == "me@icloud.com" for e in got)
     searched = [f for f, _ in other.searches]
     assert '"Sent Messages"' not in searched and '"Deleted Messages"' not in searched
-    assert all("SINCE" in c and "TEXT" in c for _, c in other.searches)
+    assert all("SINCE" in c and "SUBJECT" in c for _, c in other.searches)
 
 
 def test_sync_falls_back_to_date_search_when_server_refuses_keywords(other):
     other.refuse_keywords = True
     got = list(mail.fetch_emails(Config(), "me@icloud.com", "app-pass-1234", days=30))
     assert len(got) == 5
-    assert any(c.startswith("SINCE") and "TEXT" not in c for _, c in other.searches)
+    assert any(c.startswith("SINCE") and "SUBJECT" not in c for _, c in other.searches)
 
 
 def test_quick_check_open_email_and_inbox_paging(other):

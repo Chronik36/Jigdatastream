@@ -411,13 +411,20 @@ CONFIRMATION = re.compile(r"\b(order (confirm\w*|received|placed)|thanks? (you )
                           re.I)
 
 
+# Other news about an order that isn't what it cost: a cancel (whole or one item), a delay, a new delivery date.
+OTHER_NOTICE = re.compile(r"\bcancel+(ed|ation|ing)?\b|\bdelay(ed)?\b|\bnew (estimated )?delivery date\b|"
+                          r"\b(running|arrive) late\b|\blater than expected\b|\bhad to cancel\b", re.I)
+
+
 def shipping_notice(email, label=None):
-    """True for a shipping or delivery notice (see SHIP_NOTICE), from its subject; label is what your
-    bookkeeping sheet says emails like it are ("shipped" makes it one, "order" makes it a confirmation)."""
+    """True for news about an order that is not the order itself, from its subject: shipped, delivered, delayed or
+    cancelled (see SHIP_NOTICE, OTHER_NOTICE). Its total is never read from a price in it: the order confirmation
+    gives that, as on your bookkeeping sheet. label is what the sheet says emails like it are ("order" makes it a
+    confirmation, anything else a notice)."""
     if label in ("shipped", "order", "cancelled", "partial", "refunded"):
-        return label == "shipped"
+        return label != "order"
     subject = email.subject or ""
-    return bool(SHIP_NOTICE.search(subject)) and not CONFIRMATION.search(subject)
+    return bool(SHIP_NOTICE.search(subject) or OTHER_NOTICE.search(subject)) and not CONFIRMATION.search(subject)
 
 
 # Not a sale: a listing going live, or money you sent someone (a Zelle, Venmo or PayPal payment to a person).

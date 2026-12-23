@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS book_rules (
 CREATE TABLE IF NOT EXISTS book_cancels (
     order_number TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS book_senders (
+    sender_domain TEXT PRIMARY KEY, category TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS book_orders (
     order_number TEXT PRIMARY KEY, retailer TEXT, total REAL, items TEXT, status TEXT, card TEXT,
     created TEXT DEFAULT CURRENT_TIMESTAMP
@@ -224,7 +227,7 @@ def orders_of(tabs):
             continue
         hi = next((i for i, r in enumerate(rows[:5]) if _find(r, "order number", "order id", starts=True) is not None
                    and _find(r, "total", "order total", "amount") is not None), None)
-        if hi is None:
+        if hi is None or _find(rows[hi], "body", starts=True) is not None:  # a tab of emails, not of orders
             continue
         header = rows[hi]
         num = _find(header, "order number", "order id", starts=True)
@@ -260,6 +263,46 @@ def orders_of(tabs):
             o["status"] = "refunded"
         o.pop("refunded")
     return found
+
+
+def senders_of(tabs):
+    """{store domain: category} from a tab with a Sender domain column and a category column (the sheet's Sender
+    Summary): "Product purchase", "Business expense (proxies)", "Personal (food)", "Ignore (...)". The owner's
+    revision wins over the proposed category; "REVIEW", "Not counted" and empty rows say nothing, and a domain
+    given two different categories (iCloud relays) is left out."""
+    found, clash = {}, set()
+    for rows in tabs.values():
+        hi = next((i for i, r in enumerate(rows[:5]) if _find(r, "sender domain", "domain", starts=True) is not None
+                   and _find(r, "category", "my proposed category", starts=True) is not None), None)
+        if hi is None:
+            continue
+        header = rows[hi]
+        dom = _find(header, "sender domain", "domain", starts=True)
+        cat = _find(header, "my proposed category", "category", starts=True)
+        rev = _find(header, "owner revision", starts=True)
+        for r in rows[hi + 1:]:
+            cell = lambda i: ((r[i] if i is not None and i < len(r) else "") or "").strip()  # noqa: E731
+            d = re.sub(r"[^a-z0-9.-]", "", cell(dom).lower())
+            c = cell(rev) or cell(cat)
+            if not d or not c or re.match(r"(review|not counted|unknown)\b", c, re.I):
+                continue
+            if d in found and found[d] != c:
+                clash.add(d)
+            found[d] = c
+    return {d: c for d, c in found.items() if d not in clash}
+
+
+def sender_says(category):
+    """What a Sender Summary category means while reading: "skip" (personal or ignored mail), "order" (product
+    purchases), "expense" (a business expense) or None."""
+    c = (category or "").lower()
+    if c.startswith(("personal", "ignore")):
+        return "skip"
+    if c.startswith("product purchase"):
+        return "order"
+    if c.startswith("business expense"):
+        return "expense"
+    return None
 
 
 def items_of(text):
@@ -350,6 +393,84 @@ def compare(con, known=None):
     return out
 
 
+def sheet_emails(tabs):
+    """Email rows the sheet holds with their text (tabs with From, Subject and Body columns), as Email objects,
+    each with the sheet's own label (row Type or Kind, when it has one) in .label."""
+    from .mail import Email
+    out, seen = [], set()
+    for name, rows in tabs.items():
+        hi = next((i for i, r in enumerate(rows[:5]) if _find(r, "subject") is not None
+                   and _find(r, "body", starts=True) is not None), None)
+        if hi is None:
+            continue
+        header = rows[hi]
+        subj, body, frm = _find(header, "subject"), _find(header, "body", starts=True), _find(header, "from", "sender")
+        kind, mid, when = _find(header, "type", "kind"), _find(header, "message id"), _find(header, "date")
+        for r in rows[hi + 1:]:
+            cell = lambda i: ((r[i] if i is not None and i < len(r) else "") or "").strip()  # noqa: E731
+            key = cell(mid) or (cell(subj), cell(frm), cell(when))
+            if not cell(subj) or key in seen or cell(body).startswith("#ERROR"):
+                continue
+            seen.add(key)
+            e = Email(str(key), cell(frm), cell(subj), "", cell(body), account="sheet")
+            e.label = label_of(cell(kind)) if "raw" in name.lower() and "gmail" not in name.lower() else None
+            out.append(e)
+    return out
+
+
+def _words(text):
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2}
+
+
+def score(tabs, llm=None, limit=None, misses=60):
+    """How BotTrack reads the sheet's own emails, scored against the answers on the sheet's order tabs: for each
+    email that names an order the sheet keeps, is the order number right, is the total the order's total (a
+    confirmation) or left empty (any other email), is a cancel a cancel, do the items match. llm None scores the
+    rules alone (no AI). Returns {"fields": {name: [right, scored]}, "emails": n, "misses": [...]}. Runs on this
+    Mac; nothing is kept."""
+    from types import SimpleNamespace
+    from .extract import _normalize, cancel_signal, extract, find_order_number, shipping_notice
+    from .stuck import _number
+    orders = orders_of(tabs)
+    fields = {k: [0, 0] for k in ("order number", "total", "status", "items")}
+    out, n = [], 0
+
+    def mark(field, ok, e, want, got):
+        fields[field][1] += 1
+        fields[field][0] += bool(ok)
+        if not ok and len(out) < misses:
+            out.append({"field": field, "subject": e.subject[:120], "store": domain(e.sender), "want": want, "got": got})
+
+    for e in sheet_emails(tabs):
+        number = _number(find_order_number(e))
+        known = orders.get(number)
+        if known is None:
+            continue
+        if limit and n >= limit:
+            break
+        n += 1
+        try:
+            r = extract(llm, e) if llm else _normalize({"kind": "order"}, e)
+        except Exception as err:  # the AI failing counts as a miss on every field
+            r = {"kind": "error", "what": str(err)[:80]}
+        mark("order number", _number(r.get("order_number")) == number, e, number, r.get("order_number"))
+        notice = shipping_notice(e, e.label)
+        want_total = None if notice else known["total"]
+        got = r.get("total")
+        mark("total", (got is None and want_total is None) or (got is not None and want_total is not None
+                                                               and abs(got - want_total) < 0.01),
+             e, want_total, got)
+        cancel = e.label == "cancelled" or (e.label is None and cancel_signal(e) == "cancelled")
+        mark("status", (r.get("shipping_status") == "cancelled") == cancel, e,
+             "cancelled" if cancel else "not cancelled", r.get("shipping_status"))
+        if known["items"] and not notice:
+            want_words = _words(" ".join(i["name"] for i in items_of(known["items"])))
+            got_words = _words(" ".join((i.get("name") or "") for i in r.get("items") or []))
+            mark("items", len(want_words & got_words) * 2 >= min(len(want_words), 6), e, known["items"][:80],
+                 ", ".join((i.get("name") or "")[:40] for i in r.get("items") or [])[:80])
+    return {"fields": fields, "emails": n, "misses": out}
+
+
 # ---- subject shapes and rules ----
 
 def shape(subject):
@@ -426,10 +547,13 @@ def check(emails):
 
 # ---- saving and using what was learned ----
 
-def save(con, rules, cancelled, orders=None):
+def save(con, rules, cancelled, orders=None, senders=None):
     """Keep the rules, the cancelled order numbers and the sheet's orders on this Mac, then cancel the orders they
     explain and give saved orders the sheet's totals."""
     ensure(con)
+    for d, c in (senders or {}).items():
+        con.execute("INSERT INTO book_senders (sender_domain, category) VALUES (?,?)"
+                    " ON CONFLICT (sender_domain) DO UPDATE SET category = excluded.category", (d, c))
     for n, o in (orders or {}).items():
         con.execute("INSERT INTO book_orders (order_number, retailer, total, items, status, card) VALUES (?,?,?,?,?,?)"
                     " ON CONFLICT (order_number) DO UPDATE SET retailer = excluded.retailer, total = excluded.total,"
@@ -491,6 +615,7 @@ def forget(con):
     con.execute("DELETE FROM book_rules")
     con.execute("DELETE FROM book_cancels")
     con.execute("DELETE FROM book_orders")
+    con.execute("DELETE FROM book_senders")
     con.commit()
 
 
@@ -506,7 +631,8 @@ def _con():
 def _counts(con):
     return {"rules": con.execute("SELECT COUNT(*) FROM book_rules").fetchone()[0],
             "cancels": con.execute("SELECT COUNT(*) FROM book_cancels").fetchone()[0],
-            "orders": con.execute("SELECT COUNT(*) FROM book_orders").fetchone()[0]}
+            "orders": con.execute("SELECT COUNT(*) FROM book_orders").fetchone()[0],
+            "senders": con.execute("SELECT COUNT(*) FROM book_senders").fetchone()[0]}
 
 
 @bp.get("/training/sheet")
@@ -527,10 +653,12 @@ def upload():
         tabs = read_file(f.read(), f.filename)
         emails, cancelled = emails_and_cancels(tabs)
         orders = orders_of(tabs)
+        senders = senders_of(tabs)
+        scored = score(tabs) if orders else None
     except BadFile as e:
         flash(str(e))
         return redirect("/training/sheet")
-    if not emails and not cancelled and not orders:
+    if not emails and not cancelled and not orders and not senders:
         flash("No tab in that file has a Subject column with a Type or Kind column, or an Order number column "
               "with a Type column. See the note on this page for what the sheet needs.")
         return redirect("/training/sheet")
@@ -538,11 +666,11 @@ def upload():
     rules = learn(emails)
     con, marked = _con(), None
     if request.form.get("save"):
-        marked = save(con, rules, cancelled, orders)
+        marked = save(con, rules, cancelled, orders, senders)
     logger.info("bookkeeping sheet read: %d email row(s), %d cancelled order number(s), %d order(s)", len(emails),
                 len(cancelled), len(orders))
     return render_template("training_sheet.html", have=_counts(con), min_seen=MIN_SEEN,
-                           compared=compare(con, orders) if orders else None,
+                           compared=compare(con, orders) if orders else None, scored=scored,
                            report={"rows": rows[:300], "totals": totals, "rules": rules, "orders": len(orders),
                                    "cancelled": len(cancelled), "saved": request.form.get("save"), "marked": marked})
 
@@ -561,11 +689,13 @@ def main(argv=None):
     p.add_argument("sheet", help=".xlsx or .csv download of the sheet")
     p.add_argument("--save", action="store_true", help="keep the rules and cancels in BotTrack's database")
     p.add_argument("--db", default=None, help="database file (default: BotTrack's)")
+    p.add_argument("--score", action="store_true", help="score BotTrack's reader on the sheet's own emails")
+    p.add_argument("--ai", type=int, default=0, help="with --score: also read this many emails with the AI")
     a = p.parse_args(argv)
     with open(a.sheet, "rb") as fh:
         tabs = read_file(fh.read(), a.sheet)
     emails, cancelled = emails_and_cancels(tabs)
-    orders = orders_of(tabs)
+    orders, senders = orders_of(tabs), senders_of(tabs)
     rows, t = check(emails)
     print(f"{t['emails']} email rows; the sheet calls {t['cancels']} of them cancels.")
     print(f"BotTrack's cancel reader catches {t['cancels_caught']} of those, and calls {t['false_cancels']} "
@@ -577,6 +707,13 @@ def main(argv=None):
     rules = learn(emails)
     print(f"{len(rules)} subject rule(s) learned (seen {MIN_SEEN}+ times with one label); "
           f"{len(cancelled)} cancelled order number(s).")
+    if a.score:
+        _print_score("rules only", score(tabs))
+        if a.ai:
+            from .config import Config
+            from .llm import from_config
+            _print_score(f"with the AI ({a.ai} emails)", score(tabs, from_config(Config.from_env()), limit=a.ai))
+        return
     from . import db
     con = db.connect(a.db)
     ensure(con)
@@ -584,7 +721,15 @@ def main(argv=None):
     print(f"{c['sheet']} orders on the sheet: BotTrack has {c['found']}, {c['same_total']} with the same total, "
           f"{c['other_total']} with another total, {len(c['missing'])} not found yet.")
     if a.save:
-        print(f"{save(con, rules, cancelled, orders)} order(s) changed to match the sheet.")
+        print(f"{save(con, rules, cancelled, orders, senders)} order(s) changed to match the sheet.")
+
+
+def _print_score(title, s):
+    print(f"{title}: {s['emails']} emails that name an order on the sheet")
+    for k, (right, n) in s["fields"].items():
+        print(f"  {k:<13} {right}/{n}" + (f"  ({100 * right // n}%)" if n else ""))
+    for m in s["misses"]:
+        print(f"  MISS {m['field']}: {m['store']} \"{m['subject']}\" want={m['want']} got={m['got']}")
 
 
 if __name__ == "__main__":

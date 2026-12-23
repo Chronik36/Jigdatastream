@@ -8,15 +8,23 @@ from pathlib import Path
 # Broad on purpose: the model decides what is an order or a botting receipt, so the
 # query only needs to skip mail that is clearly neither. Stripe, Paddle, Sellix, Shopify
 # and whop cover how most proxy and bot sellers send receipts.
-DEFAULT_QUERY = (
-    "(order OR shipped OR shipping OR delivered OR delivery OR tracking OR receipt OR invoice"
-    " OR purchase OR subscription OR payment OR paid OR renewal OR renew OR license OR billing"
-    " OR charge OR proxies OR proxy OR whop OR stripe OR paddle OR sellix OR shopify"
-    " OR sold OR payout OR \"paid out\" OR earnings OR stockx OR goat OR ebay OR tradepost OR mercari OR vinted"
-    " OR alias OR \"trade post\" OR buylist OR \"trade-in\""
-    " OR cancel OR canceled OR cancelled OR cancellation OR refund OR refunded)"
-    " -in:spam -in:trash"
-)
+# What the sync reads: emails whose SUBJECT says order, receipt, shipping, cancel, refund, payment or a sale, or that
+# come FROM a store, botting vendor or selling app. The same rule built your bookkeeping sheet (its Apps Script
+# exporter), and it skips the newsletters that only mention "order" in their body: a whole mailbox gives a few
+# thousand emails instead of a hundred thousand.
+SUBJECT_WORDS = ("order", "ordered", "confirmation", "confirmed", "receipt", "invoice", "purchase", "preorder",
+                 "pre-order", "shipped", "shipping", "shipment", "delivered", "delivery", "arrived", "arriving",
+                 "tracking", "cancel", "canceled", "cancelled", "cancellation", "refund", "refunded",
+                 "payment", "paid", "charge", "charged", "billing", "subscription", "renewal", "renewed", "license",
+                 "proxies", "proxy", "sold", "payout", "earnings", "\"you won\"",
+                 "\"selected in the drawing\"", "\"your purchase\"", "\"paid out\"", "buylist", "\"trade-in\"")
+SENDER_WORDS = ("target", "amazon", "walmart", "samsclub", "costco", "pokemoncenter", "pokemon", "bandai", "toytime",
+                "gotoytime", "dickssportinggoods", "dcsg", "kohls", "finalmouse", "kith", "fivebelow", "bestbuy", "topps",
+                "funko", "wizards", "lowes", "whop", "stripe", "paddle", "sellix", "shopify", "shopifyemail",
+                "payproglobal", "ebay", "mercari", "vinted", "tradepost", "stockx", "goat", "alias", "paypal",
+                "venmo", "smspool", "quickpacket", "webshare", "pirateship", "usps", "ups", "fedex")
+DEFAULT_QUERY = ("(" + " OR ".join([f"subject:{w}" for w in SUBJECT_WORDS] + [f"from:{w}" for w in SENDER_WORDS])
+                 + ") -in:spam -in:trash")
 
 
 # Settings that unlock something (inboxes, phones, backups, your signing key, API accounts). In .env they're kept

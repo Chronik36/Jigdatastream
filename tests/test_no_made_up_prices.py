@@ -158,3 +158,95 @@ def test_reading_an_email_takes_the_sheets_total_and_saved_orders_are_set_to_it(
     c = booktrain.compare(store.db)
     assert (c["sheet"], c["found"], c["other_total"]) == (3, 1, 1)
     assert {m["order_number"] for m in c["missing"]} == {"QZ100002", "QZ100004"}
+
+
+def test_an_email_that_names_its_order_by_the_last_4_digits_joins_that_order_without_a_price():
+    store = Store(db.connect(":memory:"))
+    llm = Counting({"kind": "order", "retailer": "Target", "order_number": "102000000007484", "total": 43.29,
+                    "items": [{"name": "Plush Toy", "quantity": 2, "price": 19.99}], "shipping_status": "ordered"})
+    confirm = email("Thanks for shopping with us! Here's your order #:102000000007484",
+                    "Order #102000000007484\nPlush Toy x2 $39.98\nOrder total $43.29")
+    partial = email("You've successfully canceled an item from your order ending in 7484",
+                    "Plush Toy Qty 1 $19.99 was canceled. The rest of your order is on its way.")
+    later = email("Your order ending in 7484 has a new delivery date", "Now arriving Dec 30. $19.99")
+    stray = email("You've successfully canceled an item from your order ending in 9999", "Pin $5.00")
+    # Newest first, as a whole-mailbox sync reads: the stray one names an order not read yet, so it waits.
+    counts = sync.run_sync(Config(), store, emails=[stray, confirm, partial, later], llm=llm,
+                           log=lambda *a, **k: None)
+    assert len(llm.asked) == 1  # only the confirmation reached the model
+    (order,) = store.orders()
+    assert order["total"] == 43.29 and order["shipping_status"] == "ordered"  # an item cancel keeps it active
+    assert len(order["message_ids"]) == 3
+    assert counts.get("waiting") == 1
+    assert not store.db.execute("SELECT 1 FROM emails WHERE subject LIKE '%9999'").fetchall()  # read again later
+
+
+def test_cancel_and_delay_emails_never_give_a_price():
+    for subject in ("Sorry, we had to cancel order #102000000000003", "Your order is delayed",
+                    "Your order ending in 1234 has a new delivery date"):
+        assert shipping_notice(email(subject, "")), subject
+    assert not shipping_notice(email("Thanks for shopping with us! Here's your order #:102000000000003", ""))
+    r = normalize({"kind": "order", "order_number": "102000000000003", "total": 19.99, "shipping_status": "cancelled"},
+                  email("Sorry, we had to cancel order #102000000000003", "Plush Toy $19.99"))
+    assert r["total"] is None
+
+
+SENDERS = {"Sender Summary": [
+    ["Sender domain", "Guess", "Emails", "Total of amounts found", "My proposed category (change if wrong)",
+     "Owner revision"],
+    ["foodplace.example", "", "40", "$300", "Personal (food)", ""],
+    ["proxyshop.example", "", "12", "$90", "REVIEW", "Business expense (proxies)"],
+    ["toyshop.example", "", "8", "$200", "Product purchase (toys)", ""],
+    ["relay.example", "", "3", "", "Product purchase (toys)", ""],
+    ["relay.example", "", "3", "", "Personal (food)", ""],
+    ["unsure.example", "", "3", "", "REVIEW", ""],
+]}
+
+
+def test_sender_summary_categories_skip_personal_mail_and_guide_the_model():
+    senders = booktrain.senders_of(SENDERS)
+    assert senders == {"foodplace.example": "Personal (food)", "proxyshop.example": "Business expense (proxies)",
+                       "toyshop.example": "Product purchase (toys)"}  # clashing and REVIEW rows say nothing
+    store = Store(db.connect(":memory:"))
+    booktrain.save(store.db, [], set(), {}, senders)
+    llm = Counting({"kind": "order", "retailer": "Toy Shop", "order_number": "TS-5001", "total": 25.0,
+                    "items": [], "shipping_status": "ordered"})
+    food = email("Your order receipt", "Order #FP-1 Burger $12.00 Total $12.00", sender="Food <hi@foodplace.example>",
+                 mid="<food@x>")
+    toy = email("Your order receipt", "Order #TS-5001 Robot $25.00 Total $25.00", sender="Toys <hi@toyshop.example>")
+    sync.run_sync(Config(), store, emails=[food, toy], llm=llm, log=lambda *a, **k: None)
+    assert len(llm.asked) == 1 and "Product purchase (toys)" in llm.asked[0]
+    kinds = dict(store.db.execute("SELECT sender, kind FROM emails").fetchall())
+    assert kinds["Food <hi@foodplace.example>"] == "other"
+
+
+def test_score_reads_the_sheets_own_emails_against_its_orders():
+    tabs = dict(SHEET)
+    tabs["Target Raw Emails"] = [
+        ["Date", "Type", "Order number", "Total", "From", "Subject", "Message id", "Body first 3000 chars"],
+        ["2026-10-01", "Placed", "QZ-100001", "$43.29", "Shop <orders@shop.example>", "Your order QZ-100001",
+         "m1", "Order #QZ-100001\nPlush Toy x2 $39.98\nSubtotal $39.98\nTax $3.31\nOrder total $43.29"],
+        ["2026-10-02", "Cancel", "QZ-100004", "", "Shop <orders@shop.example>", "Sorry, we had to cancel order #QZ-100004",
+         "m2", "We had to cancel order #QZ-100004. Pin $15.00"],
+        ["2026-10-02", "Placed", "QZ-555555", "", "Shop <orders@shop.example>", "Your order QZ-555555",
+         "m3", "Order #QZ-555555 Total $1.00"],  # not on an order tab: not scored
+    ]
+    s = booktrain.score(tabs)
+    assert s["emails"] == 2
+    assert s["fields"]["order number"] == [2, 2] and s["fields"]["total"] == [2, 2]
+    assert s["fields"]["status"] == [2, 2]
+
+
+def test_sheet_page_shows_how_the_rules_read_the_sheets_emails(tmp_path):
+    import io
+
+    from jigstream.app import create_app
+    from tests.test_booktrain import xlsx_bytes
+    tabs = {"Retailer Orders": SHEET["Retailer Orders"], "Target Raw Emails": [
+        ["Date", "Type", "Order number", "Total", "From", "Subject", "Message id", "Body first 3000 chars"],
+        ["2026-10-01", "Placed", "QZ-100001", "$43.29", "Shop <orders@shop.example>", "Your order QZ-100001",
+         "m1", "Order #QZ-100001\nPlush Toy x2 $39.98\nOrder total $43.29"]]}
+    c = create_app(str(tmp_path / "t.db")).test_client()
+    r = c.post("/training/sheet", data={"sheet": (io.BytesIO(xlsx_bytes(tabs)), "book.xlsx")},
+               content_type="multipart/form-data")
+    assert r.status_code == 200 and b"How BotTrack reads your sheet" in r.data and b"1 of 1" in r.data
