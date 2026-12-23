@@ -104,19 +104,29 @@ def one_off(email):
         and not find_tracking(f"{email.subject}\n{(email.body or '')[:20000]}")[0]
 
 
-def shipping_update(email, store):
+def shipping_update(email, store, label=None):
     """A shipping notice ("your order has shipped", "out for delivery", "delivered") with a tracking number, for
     exactly one order you already have: what to save, without asking the model. The order's items and prices
     stay as read from its confirmation. None for anything else (no tracking, a cancel or refund, an order not
-    seen yet, two orders named), which goes to the model as before."""
+    seen yet, two orders named), which goes to the model as before. label: what your bookkeeping sheet says
+    emails like this are; "shipped" needs no tracking number, "cancelled" cancels the order it names."""
     subject = email.subject or ""
+    if label == "cancelled" and cancel_signal(email) == "cancelled" and (row := store.order_named_in(email)) is not None:
+        return {"kind": "order", "retailer": row["retailer"], "order_number": row["order_number"], "order_date": None,
+                "items": [], "total": None, "currency": row["currency"], "shipping_address": None,
+                "shipping_name": None, "recipient_email": None, "tracking_number": None, "tracking_url": None,
+                "carrier": None, "shipping_status": "cancelled", "estimated_delivery": None}
+    if label not in (None, "shipped"):
+        return None
     if cancel_signal(email) or re.search(r"\b(refund|return|cancel|delay|exception|problem|unable)\w*", subject, re.I):
         return None
     status = next((step for step, pattern in SHIP_STEPS if pattern.search(subject)), None)
+    if not status and label == "shipped":
+        status = "delivered" if re.search(r"\barriv|\bdeliver", subject, re.I) else "shipped"
     if not status:
         return None
     tracking, carrier = find_tracking(f"{subject}\n{(email.body or '')[:20000]}")
-    if not tracking:
+    if not tracking and label != "shipped":
         return None
     row = store.order_named_in(email)
     if row is None:
@@ -217,15 +227,37 @@ def hand_answer(db, message_id):
 PRIVATE = ("kind", "items", "shipping_address", "shipping_name", "recipient_email", "account")
 
 
-def process(email, store, llm, config, counts, log, examples=(), platforms=(), quiet=(), words=()):
-    """Read one email and save what it is. words: your resale product words. Returns the result, or None when
-    the email was skipped or failed."""
+def book_labels(db):
+    """{(store domain, subject shape): label} that your bookkeeping sheet taught (Training > Learn from a sheet):
+    "order", "shipped", "cancelled", "partial", "refunded" or "other"."""
+    from . import booktrain
+    booktrain.ensure(db)
+    return {(r["sender_domain"], r["shape"]): r["label"]
+            for r in db.execute("SELECT sender_domain, shape, label FROM book_rules")}
+
+
+def book_label(email, book):
+    if not book:
+        return None
+    from .booktrain import domain, shape
+    return book.get((domain(email.sender), shape(email.subject)))
+
+
+def process(email, store, llm, config, counts, log, examples=(), platforms=(), quiet=(), words=(), book=None):
+    """Read one email and save what it is. words: your resale product words. book: what your bookkeeping sheet
+    taught (book_labels). Returns the result, or None when the email was skipped or failed."""
     if bottrack_own(email.subject):  # BotTrack's own mail, like a friend's logs: never their orders in yours
         store.record_email(email, "skipped")
         counts["skipped"] += 1
         return
     seller = bool(platforms_named(email, platforms))  # a selling app's payout or trade-in reads differently
     hand = hand_answer(store.db, email.message_id) if email.message_id else None
+    label = None if hand else book_label(email, book)
+    if label == "other" and not seller and not (resale_hits(email, words) and purchase_proof(email)):
+        store.record_email(email, "other")  # your bookkeeping sheet says emails like this aren't orders
+        counts["other"] += 1
+        logger.debug("not an order (your bookkeeping sheet): %s | %s", email.sender, email.subject[:80])
+        return {"kind": "other"}
     if seller and MONEY.search(f"{email.subject}\n{email.body[:20000]}"):
         quiet = ()
     elif not looks_like_purchase(email) and not hand:
@@ -246,7 +278,7 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
         counts["skipped"] += 1
         logger.debug("skipped (no proof of purchase): %s | %s", email.sender, email.subject[:80])
         return
-    if not hand and not seller and (update := shipping_update(email, store)):  # news about an order you have
+    if not hand and not seller and (update := shipping_update(email, store, label)):  # news about an order you have
         store.save(email, update)
         counts["order"] += 1
         logger.info("order shipping update without the model: %s | %s -> %s", email.sender, email.subject[:80],
@@ -274,7 +306,7 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
     try:
         shown = examples(email) if callable(examples) else examples  # the examples closest to this email
         hint = examples.hint(email) if hasattr(examples, "hint") else ""  # what other users taught about this store
-        result = extract(llm, email, config.max_body_chars, shown, platforms, words, hint)
+        result = extract(llm, email, config.max_body_chars, shown, platforms, words, hint, label)
     except LLMError as e:
         if "Could not reach" in str(e):
             raise
@@ -341,6 +373,7 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
     examples = packs.picker(store, few_shot(store)) if config.use_examples else []
     quiet = quiet_senders(store.db)
     words = resale.words(store.db)
+    book = book_labels(store.db)
     if quiet:
         logger.info("%d sender(s) only send ads; their ads skip the model", len(quiet))
     if examples:
@@ -349,7 +382,7 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
     if emails is not None:
         for email in emails:
             if email.message_id not in seen:
-                process(email, store, llm, config, counts, log, examples, platforms, quiet, words)
+                process(email, store, llm, config, counts, log, examples, platforms, quiet, words, book)
         counts.pop("streak", None)
         return counts
 
@@ -369,6 +402,7 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
             total["n"] = count
             log(f"  {count} new emails to check")
 
+        progress(f"Inbox {n} of {len(config.accounts)} ({address}): finding new emails ({span})...")
         try:
             emails = fetch_emails(config, address, password, days, seen, on_total,
                                   skip_head=header_skip(store, quiet))
@@ -383,7 +417,7 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
                     counts["skipped"] += 1
                     seen.add(email.message_id)
                     continue
-                process(email, store, llm, config, counts, log, examples, platforms, quiet, words)
+                process(email, store, llm, config, counts, log, examples, platforms, quiet, words, book)
                 seen.add(email.message_id)
         except LLMError:
             raise
@@ -440,10 +474,10 @@ def quick_check(config, store, llm=None, newest=0, stop=None, fetch=None):
                 if not picked:  # only worth building once there's something new to read
                     llm = llm or llm_for(config)
                     picked.update(platforms=sales.platforms(store.db), quiet=quiet_senders(store.db),
-                                  words=resale.words(store.db),
+                                  words=resale.words(store.db), book=book_labels(store.db),
                                   examples=packs.picker(store, few_shot(store)) if config.use_examples else [])
                 process(email, store, llm, config, counts, log, picked["examples"], picked["platforms"],
-                        picked["quiet"], picked["words"])
+                        picked["quiet"], picked["words"], picked["book"])
         except LLMError:
             raise
         except Exception as e:

@@ -79,6 +79,11 @@ class OtherIMAP:
                        f"Date: Wed, 01 Oct 2026 10:00:00 -0400\r\n\r\n").encode()
                 out += [(b"%d (UID %s BODY[HEADER.FIELDS (MESSAGE-ID)] {%d}" % (i + 1, u, len(hdr)), hdr), b")"]
             return "OK", out
+        if b"," in uids:
+            out = []
+            for i, u in enumerate(uids.split(b",")):
+                out += [(b"%d (UID %s BODY[] {9}" % (i + 1, u), raw(*box[u])), b")"]
+            return "OK", out
         return "OK", [(b"1 (BODY[] {9}", raw(*box[uids])), b")"]
 
     def logout(self):

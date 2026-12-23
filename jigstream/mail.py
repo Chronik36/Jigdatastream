@@ -627,23 +627,54 @@ def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=Non
             if not uids:
                 continue
             imap.select(folder, readonly=True)
-            heads = _headers(imap, uids) if skip_head else {}
-            for uid in uids:
-                head = heads.get(uid)
-                if head and head.message_id and skip_head(head.message_id, head.sender, head.subject):
-                    head.account = address
-                    yield head
-                    continue
-                status, data = imap.uid("FETCH", uid, "(BODY.PEEK[])")
-                if status != "OK" or not data or not isinstance(data[0], tuple):
-                    continue
-                msg = parse_message(data[0][1])
-                if not msg.message_id:
-                    msg.message_id = f"uid-{address}-{folder}-{uid.decode()}"
-                msg.account = address
-                yield msg
+            # A chunk at a time: its headers, then every body still wanted in one request. One request per email
+            # was most of the time a big sync spent on mail the model never sees.
+            for chunk in _batches(uids, CHUNK):
+                heads = _headers(imap, chunk) if skip_head else {}
+                want = []
+                for uid in chunk:
+                    head = heads.get(uid)
+                    if head and head.message_id and skip_head(head.message_id, head.sender, head.subject):
+                        head.account = address
+                        yield head
+                    else:
+                        want.append(uid)
+                bodies = _bodies(imap, want)
+                for uid in want:
+                    raw = bodies.get(uid)
+                    if raw is None:
+                        continue
+                    msg = parse_message(raw)
+                    if not msg.message_id:
+                        msg.message_id = f"uid-{address}-{folder}-{uid.decode()}"
+                    msg.account = address
+                    yield msg
     finally:
         _close(imap)
+
+
+CHUNK = 25  # emails downloaded per request in a sync
+
+
+def _bodies(imap, uids):
+    """{uid: raw message} for uids, in one FETCH; any the reply doesn't clearly give are fetched one by one."""
+    out = {}
+    if len(uids) > 1:
+        status, data = imap.uid("FETCH", b",".join(uids), "(UID BODY.PEEK[])")
+        if status == "OK":
+            for i, part in enumerate(data or []):
+                if not isinstance(part, tuple):
+                    continue
+                after = data[i + 1] if i + 1 < len(data) and isinstance(data[i + 1], bytes) else b""
+                m = re.search(rb"UID (\d+)", part[0]) or re.search(rb"UID (\d+)", after)
+                if m and m.group(1) in uids:
+                    out[m.group(1)] = part[1]
+    for uid in uids:
+        if uid not in out:
+            status, data = imap.uid("FETCH", uid, "(BODY.PEEK[])")
+            if status == "OK" and data and isinstance(data[0], tuple):
+                out[uid] = data[0][1]
+    return out
 
 
 def _headers(imap, uids):

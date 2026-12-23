@@ -131,7 +131,7 @@ def test_sync_saves_sales(tmp_path):
     counts = run_sync(Config(), store, emails=[mail("Your item sold", "GOAT <hi@goat.com>")], llm=LLM(),
                       log=lambda *a, **k: None)
     assert counts["sale"] == 1
-    assert [(r["platform"], r["payout"]) for r in sales.rows(store.db)] == [("GOAT", 210)]
+    assert [(r["platform"], r["payout"]) for r in sales.rows(store.db)] == [("GOAT", 171.4)]  # the payout the email shows, not the model's
 
 
 def test_profit_page_and_forms(tmp_path, con):

@@ -54,7 +54,13 @@ class FakeIMAP:
                 else:
                     out += [(b"%d (UID %s BODY[HEADER.FIELDS (MESSAGE-ID)] {%d}" % (i + 1, u, len(hdr)), hdr), b")"]
             return "OK", out
-        assert "BODY.PEEK[]" in what and b"," not in uids
+        assert "BODY.PEEK[]" in what
+        self.body_requests = getattr(self, "body_requests", 0) + 1
+        if b"," in uids:  # many bodies in one request, each with its UID
+            out = []
+            for i, u in enumerate(uids.split(b",")):
+                out += [(b"%d (UID %s BODY[] {9}" % (i + 1, u), raw(*box[u])), b")"]
+            return "OK", out
         return "OK", [(b"1 (BODY[] {9}", raw(*box[uids])), b")"]
 
     def logout(self):

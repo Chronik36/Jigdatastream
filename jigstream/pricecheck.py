@@ -138,6 +138,57 @@ def recheck(config, store, fetch=None, stop=None, batch=40):
     return fixed
 
 
+MADE_UP = "made_up_v1"  # raise when clean_made_up learns something new, so saved rows are gone through again
+
+
+def clean_made_up(con):
+    """Once: take out money that was read from emails that never showed it, all from the subjects already saved
+    (nothing is downloaded). Prices you set by hand are never touched.
+    - An order whose emails are all shipping or delivery notices loses its total: the one price such an email
+      shows is an item's. Its order confirmation, when read, gives the real total. Listed in price_fixes.
+    - A sale saved from a listing going live or from a payment you sent (Zelle "payment to ... is complete")
+      leaves Sales.
+    - An expense saved from a "your plan expires in 24 hours" notice leaves expenses.
+    Returns how many rows changed."""
+    from types import SimpleNamespace
+    from .extract import NOT_A_CHARGE, NOT_A_SALE, PAID_WORDS, SOLD_WORDS, shipping_notice
+    con = ensure(con)
+    if con.execute("SELECT 1 FROM price_recheck WHERE kind=?", (MADE_UP,)).fetchone():
+        return 0
+    subjects = {r[0]: (r[1] or "", r[2] or "") for r in con.execute("SELECT message_id, subject, sender FROM emails")}
+    changed = 0
+    for r in con.execute("SELECT id, total, message_ids FROM tracked_orders WHERE total IS NOT NULL"
+                         " AND COALESCE(total_manual, 0) = 0").fetchall():
+        ids = [m for m in json.loads(r["message_ids"] or "[]") if m in subjects]
+        if ids and all(shipping_notice(SimpleNamespace(subject=subjects[m][0])) for m in ids):
+            con.execute("UPDATE tracked_orders SET total = NULL WHERE id = ?", (r["id"],))
+            con.execute("INSERT INTO price_fixes (kind, row_id, old, new, how, at) VALUES ('order',?,?,NULL,?,?)",
+                        (r["id"], r["total"], "shipping notice: no price shown", now()))
+            changed += 1
+    try:
+        sales = con.execute("SELECT id, message_id FROM sales WHERE source = 'email' AND COALESCE(link_manual, 0) = 0"
+                            ).fetchall()
+    except Exception:  # no Sales table yet
+        sales = []
+    for r in sales:
+        subject = subjects.get(r["message_id"], ("", ""))[0]
+        if NOT_A_SALE.search(subject) and not SOLD_WORDS.search(subject):
+            con.execute("DELETE FROM sales WHERE id = ?", (r["id"],))
+            con.execute("UPDATE emails SET kind = 'other' WHERE message_id = ?", (r["message_id"],))
+            changed += 1
+    for r in con.execute("SELECT id, message_id FROM expenses WHERE COALESCE(amount_manual, 0) = 0").fetchall():
+        subject = subjects.get(r["message_id"], ("", ""))[0]
+        if NOT_A_CHARGE.search(subject) and not PAID_WORDS.search(subject):
+            con.execute("DELETE FROM expenses WHERE id = ?", (r["id"],))
+            con.execute("UPDATE emails SET kind = 'other' WHERE message_id = ?", (r["message_id"],))
+            changed += 1
+    con.execute("INSERT INTO price_recheck (kind, upto, next_id) VALUES (?, 0, 0)", (MADE_UP,))
+    con.commit()
+    if changed:
+        logger.info("took out %d price(s), sale(s) or expense(s) their emails never showed", changed)
+    return changed
+
+
 def set_price(store, kind, row_id, value):
     """A price changed by hand: kept (a sync never changes it again) and listed with the fixes."""
     con = ensure(store.db)
