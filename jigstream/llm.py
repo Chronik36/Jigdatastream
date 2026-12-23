@@ -240,8 +240,14 @@ def from_config(config):
     """The client for the model chosen on Setup (with its trained adapter, if one is in use)."""
     # Reading an email: the longest real answer (an order with a dozen items) is well under 1200 tokens, and
     # the cap stops a model that starts repeating itself from holding the engine for minutes.
-    return LLMClient(config.llm_base_url, config.llm_model, config.llm_api_key, config.llm_timeout,
-                     adapter=config.llm_adapter or None, max_tokens=1200)
+    client = LLMClient(config.llm_base_url, config.llm_model, config.llm_api_key, config.llm_timeout,
+                       adapter=config.llm_adapter or None, max_tokens=1200)
+    if getattr(config, "llm_engine", "ollama") == "ollama" and not client.adapter:
+        # Start on Ollama's own API with thinking off: newer Ollama lets Qwen3 spend a whole reply thinking on
+        # the OpenAI endpoint, and finding that out costs a minute on the first email after every start. A
+        # server without /api/chat drops back to the OpenAI endpoint on its own (_native).
+        LLMClient.native.add(client.base_url)
+    return client
 
 
 def installed_models(base_url, timeout=5):

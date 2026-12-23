@@ -180,7 +180,7 @@ Models you haven't downloaded are fetched first (4B about 2.5 GB, 8B about 5 GB,
 {% for r in compare.results %}<tr>
 <td>{{r.model}}{% if best and r.model == best.model and r.engine == best.engine %} <span class="pill status-active">Best</span>{% endif %}</td>
 <td>{{"MLX" if r.engine == "mlx" else "Ollama"}}</td>
-{% if r.error %}<td colspan="2" class="bad">{{r.error}}</td>{% else %}<td>{{r.accuracy}}% ({{r.right}} of {{r.total}}){% if r.unreadable %} <span class="muted">{{r.unreadable}} unreadable</span>{% endif %}</td><td>{{r.seconds}}</td>{% endif %}
+{% if r.error %}<td colspan="2" class="bad">{{r.error}}</td>{% else %}<td>{{r.accuracy}}% ({{r.right}} of {{r.total}}){% if r.unreadable %} <span class="muted">{{r.unreadable}} unreadable</span>{% endif %}{% if r.priced %} <span class="muted">prices {{r.prices_right}} of {{r.priced}}</span>{% endif %}</td><td>{{r.seconds}}</td>{% endif %}
 <td>{% if not r.error and not (r.model == config.llm_model and r.engine == config.llm_engine) %}<form method="post" action="/setup/engine" style="margin:0"><input type="hidden" name="engine" value="{{r.engine}}"><input type="hidden" name="model" value="{{r.model}}"><button class="{{'' if best and r.model == best.model else 'ghost'}}">Make default</button></form>{% elif not r.error %}<span class="muted">In use</span>{% endif %}</td>
 </tr>{% endfor %}</tbody></table>
 <p class="muted">Finished {{compare.finished_at}}.</p>

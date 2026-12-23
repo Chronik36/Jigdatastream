@@ -28,6 +28,7 @@ class Email:
     account: str = ""  # the inbox it was read from
     to: str = ""  # the address the email was sent to (a profile's email that forwards here)
     images: list = field(default_factory=list)  # [(alt text, url)] of the pictures in it, for product photos
+    header_only: bool = False  # only its headers were read (fetch_emails' skip_head said so); body is empty
 
 
 class _TextExtractor(HTMLParser):
@@ -584,12 +585,14 @@ def _new_uids(imap, uids, skip):
     return new
 
 
-def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=None):
+def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=None, skip_head=None):
     """Yield new Email objects from one inbox: on Gmail All Mail then Spam (forwarded receipts often land there),
     on any other server every mail folder with Junk last. Newest first within each folder.
 
     days=None searches the whole mailbox. Messages whose Message-ID is in skip_ids
     are never downloaded, which is what makes an interrupted backfill resumable.
+    skip_head(message_id, sender, subject) returning True yields that email with only its headers (header_only), so
+    an ad from a sender that only sends ads costs a header read, not a download.
     """
     imap = connect(config, address, password, timeout=120)
     try:
@@ -624,7 +627,13 @@ def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=Non
             if not uids:
                 continue
             imap.select(folder, readonly=True)
+            heads = _headers(imap, uids) if skip_head else {}
             for uid in uids:
+                head = heads.get(uid)
+                if head and head.message_id and skip_head(head.message_id, head.sender, head.subject):
+                    head.account = address
+                    yield head
+                    continue
                 status, data = imap.uid("FETCH", uid, "(BODY.PEEK[])")
                 if status != "OK" or not data or not isinstance(data[0], tuple):
                     continue
@@ -635,6 +644,30 @@ def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=Non
                 yield msg
     finally:
         _close(imap)
+
+
+def _headers(imap, uids):
+    """{uid: Email with only Message-ID, From, Subject and Date (header_only)} in batches of 100."""
+    out = {}
+    for batch in _batches(uids, 100):
+        status, data = imap.uid("FETCH", b",".join(batch),
+                                "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM SUBJECT DATE)])")
+        if status != "OK":
+            continue
+        for i, part in enumerate(data or []):
+            if not isinstance(part, tuple):
+                continue
+            after = data[i + 1] if i + 1 < len(data) and isinstance(data[i + 1], bytes) else b""
+            m = re.search(rb"UID (\d+)", part[0]) or re.search(rb"UID (\d+)", after)
+            if not m:
+                continue
+            raw = email.message_from_bytes(part[1], policy=policy.default)
+            if FORWARD_SUBJECT.match(str(raw["Subject"] or "")):
+                continue  # a forward: the store's own sender is only in the body, so download it
+            msg = parse_message(part[1])
+            msg.body, msg.images, msg.header_only = "", [], True
+            out[m.group(1)] = msg
+    return out
 
 
 def newest_emails(config, address, password, n=0, known=lambda ids: set(), days=1):
