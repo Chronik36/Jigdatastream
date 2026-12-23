@@ -53,8 +53,12 @@ from the BotTrack window this opens your browser to finish. If nothing opens, <a
 <script>
 function say(t) { document.getElementById('linkmsg').textContent = t; }
 // The BotTrack window (WebKit without Safari) can't open the bank's own sign-in pop-up that OAuth banks
-// (Amex, Chase, ...) need, so linking happens in your web browser and this window waits for it.
-const inApp = !!window.pywebview || (/AppleWebKit/.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent));
+// (Amex, Chase, Capital One, ...) need, so linking happens in your web browser and this window waits for it.
+// Checked when the button is pressed, not when the page loads: pywebview only adds window.pywebview after the
+// page has loaded, and the Windows window (Edge WebView2) looks like a normal browser by its user agent.
+function inApp() {
+  return !!window.pywebview || (/AppleWebKit/.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent));
+}
 const params = new URLSearchParams(location.search);
 function handOff(item) {
   const a = document.createElement('a');
@@ -75,9 +79,9 @@ function finished(text) {
   if (params.get('link')) say(text + ' You can close this tab and go back to BotTrack.');
   else setTimeout(() => location.reload(), 1500);
 }
-if (params.get('link') && !inApp) window.addEventListener('load', () => startLink(params.get('item') || undefined));
+if (params.get('link') && !inApp()) window.addEventListener('load', () => startLink(params.get('item') || undefined));
 function startLink(item) {
-  if (inApp) return handOff(item);
+  if (inApp()) return handOff(item);
   if (!window.Plaid) return say("Couldn't load Plaid's sign-in window. Check your internet connection.");
   say('Opening Plaid...');
   const body = new FormData(); if (item) body.append('item', item);
