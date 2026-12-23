@@ -14,6 +14,8 @@ td{vertical-align:middle}.m{font-size:12.5px}.sub{display:block;font-size:12.5px
 .st-close{color:var(--accent);background:var(--accent-soft)}
 .st-no_statement{color:var(--muted);background:rgba(255,255,255,.04)}
 .rtag{color:var(--accent);font-weight:500}
+.bulk{display:none;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line-2);border-radius:12px;margin:0 0 10px;background:var(--surface)}.bulk.on{display:flex}
+.bulk button{padding:4px 12px;font-size:12px}td.ck,th.ck{width:28px;padding-right:0}
 .cdot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px}
 </style>
 {% include "_expense_tabs.html" %}
@@ -23,10 +25,12 @@ td{vertical-align:middle}.m{font-size:12.5px}.sub{display:block;font-size:12.5px
 <select id="f"><option value="">All categories</option>{% for c in categories %}<option value="{{c}}">{{c|replace("_", " ")|capitalize}}</option>{% endfor %}<option value="__order">Orders</option><option value="__none">Not sorted yet</option></select>
 <select id="mf"><option value="">All months</option>{% for m in months %}<option value="{{m}}" {{"selected" if m == month}}>{{m}}</option>{% endfor %}</select>
 <span class="grow" style="flex:1"></span><span class="muted m" id="sum"></span></div>
-<p class="muted m">{% if first %}Your imported statements cover {{first}} to {{last}}. Receipts outside those dates aren't flagged as missing a charge.{% else %}No card or bank statements yet. <a href="/bank">Import one</a> to check every receipt against what was actually charged.{% endif %}</p>
-<table><thead><tr><th>Date</th><th>What</th><th>Receipt or order</th><th>Card charge</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>
+<p class="muted m">{% if first %}Your imported statements cover {{first}} to {{last}}. Receipts outside those dates aren't flagged as missing a charge.{% else %}No card or bank statements yet. <a href="/bank">Import one on Charges</a> to check every receipt against what was actually charged.{% endif %}</p>
+<form method="post" action="/expenses/bulk-remove" id="xbulk" class="bulk" data-confirm="Remove the ticked expenses for good? They're left out of everything, and their emails won't add them again."><span id="xbulkn" style="flex:1"></span><button class="danger">Remove entirely</button></form>
+<table><thead><tr><th class="ck"><input type="checkbox" id="xall" aria-label="Tick every expense shown"></th><th>Date</th><th>What</th><th>Receipt or order</th><th>Card charge</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>
 {% for r in rows %}{% set e = r.expense %}{% set t = r.charge %}
 <tr{% if e %} id="exp-{{e.id}}"{% endif %} data-f="{{r.category or ('__order' if r.kind == 'order' else '__none')}}" data-m="{{(r.date or '')[:7]}}" data-a="{{r.amount or 0}}">
+<td class="ck">{% if e %}<input type="checkbox" name="ids" value="{{e.id}}" form="xbulk" aria-label="Tick">{% endif %}</td>
 <td>{{r.date or "-"}}</td>
 <td><b>{{r.name or "-"}}</b><span class="sub">{% if r.category %}<span class="cdot" style="background:{{colors.get(r.category, '#8592bd')}}"></span>{{r.category|replace("_", " ")|capitalize}}{% if r.detail %} · {% endif %}{% endif %}{{r.detail or ""}}{% if e and subs.get(e.subscription_id) %} · <a href="/expenses/recurring" class="rtag">↻ {{subs[e.subscription_id].label}}</a>{% endif %}</span></td>
 <td class="m">{% if r.kind == "expense" %}<b>Receipt</b>{% if e.billing_period %} · {{e.billing_period|replace("_", " ")}}{% endif %}<span class="sub">{{r.inbox or ""}}</span>
@@ -40,27 +44,24 @@ td{vertical-align:middle}.m{font-size:12.5px}.sub{display:block;font-size:12.5px
 {% if r.state == "close" %}
 <form method="post" action="/expenses/ledger/{{t.id}}/close"><input type="hidden" name="target" value="{{r.suggestion.kind}}:{{r.suggestion.id}}">
 <button name="action" value="confirm" title="Same purchase: the charge differs by {{(t.amount - r.amount)|abs|money}}">Confirm</button><button class="ghost" name="action" value="reject">Not this</button></form>
-{% elif r.state == "charge_only" %}
-<button type="button" onclick="openMatch({{t.id}})">Match…</button>
-<form method="post" action="/bank/{{t.id}}/match"><input type="hidden" name="action" value="expense"><input type="hidden" name="vendor" value="{{t.description}}">
-<select name="category" onchange="if (this.value) this.form.requestSubmit()" title="A botting expense with no email receipt: add it" aria-label="Mark as expense"><option value="">Mark as expense…</option>{% for k in categories %}<option value="{{k}}">{{k|replace("_", " ")|capitalize}}</option>{% endfor %}</select></form>
-<form method="post" action="/bank/{{t.id}}/match"><input type="hidden" name="action" value="ignore"><button class="ghost" title="Not an expense: not a purchase you track (groceries, rent...)">Not an expense</button></form>
+{% elif r.state == "charge_only" %}<button type="button" onclick="openMatch({{t.id}})" title="Match it, make it an expense, split it, or say it wasn't business">Sort</button>
 {% elif r.state == "receipt_only" %}
 <form method="post" action="/expenses/{{e.id}}/paid"><select name="method" onchange="this.form.requestSubmit()" title="Paid without one of your imported cards">
 <option value="">Paid another way…</option>{% for p in methods %}<option value="{{p}}">{{p}}</option>{% endfor %}</select></form>
-{% elif r.state == "other_way" %}
-<form method="post" action="/expenses/{{e.id}}/paid"><input type="hidden" name="method" value=""><button class="ghost" title="Look for its card charge again">Undo</button></form>
-{% elif r.state == "matched" %}
-<form method="post" action="/bank/{{t.id}}/match"><input type="hidden" name="action" value="unmatch"><button class="ghost">Unmatch</button></form>
 {% endif %}
-{% if e and not e.subscription_id %}<button type="button" class="ghost" title="Track as a subscription" onclick='openRepeat({{ {"vendor": e.vendor, "amount": e.amount, "category": e.category, "expense_id": e.id, "period": e.billing_period if e.billing_period in rec_periods else "monthly"}|tojson }})'>Repeats</button>
-{% elif r.state == "charge_only" %}<button type="button" class="ghost" title="Track as a subscription" onclick='openRepeat({{ {"vendor": t.description, "amount": t.amount, "tx_id": t.id}|tojson }})'>Repeats</button>{% endif %}
-{% if e %}{% if e.refunded %}<form method="post" action="/expenses/{{e.id}}/refunded"><input type="hidden" name="undo" value="1"><button class="ghost" title="Count what it cost again">Refunded {{e.refunded|money}} ✕</button></form>
-{% else %}<form method="post" action="/expenses/{{e.id}}/refunded" data-confirm="Returned or refunded in full? It comes off your spend."><button class="ghost" title="Returned or refunded: take it off your spend">Refunded</button></form>{% endif %}
-<button type="button" class="ghost" onclick='openExpense({{e|tojson}})'>Edit</button>
-<form method="post" action="/expenses/{{e.id}}/not-expense" data-confirm="Not a botting expense? It is removed, and its email teaches the AI to skip emails like it."><button class="ghost" title="Not a botting expense: remove it and train the AI">Not an expense</button></form>{% endif %}
+{% if e %}<button type="button" class="ghost" onclick='openExpense({{e|tojson}})'>Edit</button>{% endif %}
+{% if e or (t and r.state == "matched") or r.state == "other_way" %}<details class="more"><summary title="More">⋯</summary><div>
+{% if t and r.state == "matched" %}<button type="button" onclick="openMatch({{t.id}})">Change the card charge</button>
+<form method="post" action="/bank/{{t.id}}/match"><input type="hidden" name="action" value="unmatch"><button>Unmatch the charge</button></form>{% endif %}
+{% if r.state == "other_way" %}<form method="post" action="/expenses/{{e.id}}/paid"><input type="hidden" name="method" value=""><button title="Look for its card charge again">Not paid another way</button></form>{% endif %}
+{% if e %}{% if not e.subscription_id %}<button type="button" title="Track as a subscription" onclick='openRepeat({{ {"vendor": e.vendor, "amount": e.amount, "category": e.category, "expense_id": e.id, "period": e.billing_period if e.billing_period in rec_periods else "monthly"}|tojson }})'>Repeats…</button>{% endif %}
+{% if e.refunded %}<form method="post" action="/expenses/{{e.id}}/refunded"><input type="hidden" name="undo" value="1"><button title="Count what it cost again">Refunded {{e.refunded|money}}: undo</button></form>
+{% else %}<form method="post" action="/expenses/{{e.id}}/refunded" data-confirm="Returned or refunded in full? It comes off your spend."><button title="Returned or refunded: take it off your spend">Refunded</button></form>{% endif %}
+<form method="post" action="/expenses/{{e.id}}/not-expense" data-confirm="Not a botting expense? It is removed, and its email teaches the AI to skip emails like it."><button title="Not a botting expense: remove it and train the AI">Not an expense (teach the AI)</button></form>
+<form method="post" action="/expenses/{{e.id}}/delete" data-confirm="Remove {{(e.vendor or 'this expense')|e}} for good? It's left out of everything, and its email won't add it again."><button style="color:var(--red)">Remove entirely</button></form>{% endif %}
+</div></details>{% endif %}
 </div></td></tr>
-{% else %}<tr><td colspan="7" class="muted">{{"Nothing here." if counts.all else "No botting receipts or card charges yet. Sync your inboxes, or import a card statement on the Bank page."}}</td></tr>{% endfor %}
+{% else %}<tr><td colspan="8" class="muted">{{"Nothing here." if counts.all else "No botting receipts or card charges yet. Sync your inboxes, or import a card statement on the Charges tab."}}</td></tr>{% endfor %}
 </tbody></table>
 {% include "_match_dialog.html" %}
 {% include "_expense_dialog.html" %}
@@ -77,6 +78,14 @@ function apply() {
   sum.textContent = n + ' rows · $' + total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 [q, f, mf].forEach(el => el.addEventListener(el === q ? 'input' : 'change', apply)); apply();
+// Tick boxes: remove several expenses at once.
+const xboxes = () => Array.from(document.querySelectorAll('input[name=ids]'));
+function xticked() { const n = xboxes().filter(b => b.checked).length;
+  document.getElementById('xbulk').classList.toggle('on', n > 0);
+  document.getElementById('xbulkn').textContent = n + ' expense' + (n === 1 ? '' : 's') + ' ticked'; }
+document.getElementById('xall').addEventListener('change', e => { xboxes().forEach(b => { if (b.closest('tr').style.display !== 'none') b.checked = e.target.checked; }); xticked(); });
+xboxes().forEach(b => b.addEventListener('change', xticked));
+if (new URLSearchParams(location.search).get('add')) openExpense();
 // An expense picked in Search (?open=N): show its row and open it to edit.
 (function () {
   const id = new URLSearchParams(location.search).get('open'), tr = id && document.getElementById('exp-' + id);

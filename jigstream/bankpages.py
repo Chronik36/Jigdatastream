@@ -8,12 +8,14 @@ from datetime import date
 from flask import Blueprint, Response, flash, jsonify, redirect, render_template, request, url_for
 
 from . import download_type
-from . import bank, books, db, plaid
+from . import bank, books, db, financials, plaid
 from .extract import EXPENSE_CATEGORIES
 
 logger = logging.getLogger("jigstream.bankpages")
 pages = Blueprint("bank", __name__)
-SHOW = ["all", "unmatched", "matched", "ignored", "refunds"]
+SHOW = ["all", "unmatched", "matched", "split", "ignored", "refunds"]
+SHOW_LABELS = {"all": "All", "unmatched": "To sort", "matched": "Matched", "split": "Split",
+               "ignored": "Not business", "refunds": "Money back"}
 
 
 def register(app, db_path=None):
@@ -30,7 +32,13 @@ def register(app, db_path=None):
             return {r["match_id"]: r for r in con().execute(
                 "SELECT t.match_id, t.date, t.amount, a.name AS account_name FROM bank_transactions t"
                 " LEFT JOIN bank_accounts a ON a.id = t.account_id WHERE t.match_kind = ?", (kind,))}
-        return {"bank_paid": bank_paid}
+        def fin_unsorted():
+            """Charges nothing explains yet: the number on the Financials > Charges tab."""
+            try:
+                return bank.stats(con())["unmatched"]
+            except Exception:
+                return 0
+        return {"bank_paid": bank_paid, "fin_unsorted": fin_unsorted}
 
     # The Mac app and run.py call start_sync every few hours; linked banks sync on the same beat.
     email_sync = app.start_sync
@@ -72,8 +80,10 @@ def bank_page():
     show = request.args.get("show", "all")
     show = show if show in SHOW or show in ("orders", "receipts") else "all"  # the last two from the cards
     account = request.args.get("account", type=int)
-    return render_template("bank.html", rows=bank.transactions(c, show, account), stats=bank.stats(c), show=show,
-                           shows=SHOW, account=account, accounts=bank.accounts(c), plaid=plaid.settings(c),
+    rows = bank.transactions(c, show, account)
+    parts = financials.parts_for(c, [t["id"] for t in rows if t["match_kind"] == "split"])
+    return render_template("bank.html", rows=rows, parts=parts, stats=bank.stats(c), show=show, tab="charges",
+                           shows=SHOW, show_labels=SHOW_LABELS, account=account, removed=financials.removed(c), accounts=bank.accounts(c), plaid=plaid.settings(c),
                            items=plaid.items(c), plaid_state=plaid.state, categories=EXPENSE_CATEGORIES, book_labels=books.GUESS_LABELS)
 
 
@@ -142,7 +152,78 @@ def bank_candidates(tx_id):
         found = [{"kind": k, "id": r["id"], "name": r.get("retailer") or r.get("vendor"),
                   "ref": r.get("order_number") or r.get("description"), "day": r["day"], "amount": r["amount"],
                   "named": named} for k, r, named, _ in bank.candidates(c, tx, include_claimed=True)]
-    return jsonify({"description": tx["description"], "amount": tx["amount"], "date": tx["date"], "options": found})
+    return jsonify({"description": tx["description"], "amount": tx["amount"], "date": tx["date"], "options": found,
+                    "match_kind": tx["match_kind"], "match_id": tx["match_id"], "match_how": tx["match_how"],
+                    "parts": financials.parts(c, tx_id), "nearby": financials.nearby(c, tx_id)})
+
+
+@pages.post("/bank/<int:tx_id>/split")
+def bank_split(tx_id):
+    """Split one charge into parts: business expenses, products for resale and money that wasn't business."""
+    c = _con()
+    body = request.get_json(silent=True) or {}
+    try:
+        saved = financials.split(c, tx_id, body.get("parts") or [])
+    except financials.SplitProblem as e:
+        return jsonify({"error": str(e)}), 400
+    bank.auto_match(c)
+    flash(f"Split into {len(saved)} parts.")
+    return jsonify({"ok": True, "parts": len(saved)})
+
+
+@pages.post("/bank/<int:tx_id>/unsplit")
+def bank_unsplit(tx_id):
+    c = _con()
+    if financials.unsplit(c, tx_id):
+        bank.auto_match(c)
+        flash("Back to one charge.")
+    return _back()
+
+
+@pages.post("/bank/<int:tx_id>/remove")
+def bank_remove(tx_id):
+    """Remove a charge entirely: gone from every list and total, and skipped if the same statement or bank sync
+    sends it again."""
+    t = financials.remove_charge(_con(), tx_id)
+    if t:
+        flash(f"Removed {t['description']} for good.")
+    return _back()
+
+
+@pages.post("/bank/bulk")
+def bank_bulk():
+    """The ticked charges: mark them not business, put them back to automatic matching, or remove them for good."""
+    c = _con()
+    ids = [int(i) for i in request.form.getlist("ids") if i.isdigit()]
+    action = request.form.get("action")
+    for tx_id in ids:
+        if action == "ignore":
+            bank.set_match(c, tx_id, None, how="ignored")
+        elif action == "auto":
+            financials.unsplit(c, tx_id, commit=False)
+            c.execute("UPDATE bank_transactions SET match_kind = NULL, match_id = NULL, match_how = NULL WHERE id = ?",
+                      (tx_id,))
+        elif action == "remove":
+            financials.remove_charge(c, tx_id)
+    c.commit()
+    if action == "auto":
+        bank.auto_match(c)
+    if ids and action in ("ignore", "auto", "remove"):
+        flash(f"{len(ids)} charge(s): " + {"ignore": "marked not business.", "auto": "matching automatically again.",
+                                           "remove": "removed for good."}[action])
+        logger.info("bank bulk %s on %s charge(s)", action, len(ids))
+    return _back()
+
+
+@pages.post("/financials/removed/back")
+def removed_back():
+    """Undo a "Remove entirely": the next sync, import or fresh start may bring it in again."""
+    kind, key = request.form.get("kind", ""), request.form.get("key", "")
+    if kind in ("expense", "charge") and key:
+        financials.bring_back(_con(), kind, key)
+        flash("It can come back with the next sync or import." if kind == "expense"
+              else "It comes back the next time that statement is imported or the bank syncs.")
+    return _back()
 
 
 @pages.post("/bank/<int:tx_id>/match")

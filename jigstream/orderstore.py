@@ -324,6 +324,10 @@ class Store:
             # read again as an order (a receipt with resale items once filed as supplies): one email, one kind
             self.db.execute("DELETE FROM expenses WHERE message_id = ?", (email.message_id,))
         elif kind == "botting_expense":
+            from . import financials
+            if financials.is_removed(self.db, "expense", email.message_id):  # removed for good on Financials
+                self.record_email(email, "skipped")
+                return
             self.db.execute(
                 "INSERT OR REPLACE INTO expenses"
                 " (message_id, vendor, category, description, amount, currency, date, order_number,"

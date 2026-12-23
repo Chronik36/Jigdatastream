@@ -44,7 +44,7 @@ def cash_gaps(c):
 @pages.get("/books")
 def books_page():
     c = _con()
-    return render_template("books.html", eq=books.equity_totals(c), lots=books.inventory(c),
+    return render_template("books.html", tab="books", eq=books.equity_totals(c), lots=books.inventory(c),
                            entries=[dict(r) for r in c.execute("SELECT * FROM book_equity ORDER BY date DESC, id DESC LIMIT 100")],
                            deposits=deposits_to_review(c), gaps=cash_gaps(c), today=date.today().isoformat(), kinds=books.KINDS)
 
@@ -100,7 +100,7 @@ def quick_page():
     c = _con()
     vendors = [r[0] for r in c.execute("SELECT vendor FROM expenses WHERE vendor IS NOT NULL AND vendor != ''"
                                        " GROUP BY vendor ORDER BY MAX(date) DESC LIMIT 12")]
-    return render_template("books_quick.html", buyers=books.recent_buyers(c), paid_with=books.PAID_WITH,
+    return render_template("books_quick.html", tab="quick", buyers=books.recent_buyers(c), paid_with=books.PAID_WITH,
                            categories=QUICK_CATEGORIES, vendors=vendors, stores=STORES, today=date.today().isoformat(),
                            mode=request.args.get("mode", "sale"))
 

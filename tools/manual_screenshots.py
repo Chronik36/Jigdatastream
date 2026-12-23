@@ -428,10 +428,10 @@ def phone_pair(page):
 
 TOP = {"x": 0, "y": 0, "width": 1360, "height": 150}
 shot("nav", "/orders", [(".side a.it[href='/']", 1), (".side a[href='/orders']", 2), (".side a[href='/inbox']", 3),
-                        (".side a[href='/expenses']", 4), (".side a[href='/bank']", 5), (".side a[href='/training']", 6),
-                        (".side a[href='/checkouts']", 7), (".side a[href='/profiles']", 8), (".side a[href='/cards']", 9),
-                        (".side a[href='/emails']", 10), (".aicard", 11), (".side a[href='/manual']", 12),
-                        (".side a[href='/logs']", 13), (".side a[href='/setup']", 14), (".collapse", 15), (".crumb", 16)],
+                        (".side a[href='/financials']", 4), (".side a[href='/training']", 5),
+                        (".side a[href='/checkouts']", 6), (".side a[href='/profiles']", 7), (".side a[href='/cards']", 8),
+                        (".side a[href='/emails']", 9), (".aicard", 10), (".side a[href='/manual']", 11),
+                        (".side a[href='/logs']", 12), (".side a[href='/setup']", 13), (".collapse", 14), (".crumb", 15)],
      tight=True, clip={"x": 0, "y": 0, "width": 560, "height": 860})
 shot("ai-banner", "/orders", [("#aibar", 1)], server=ai_loading, reset=lambda app: app.config.pop("AI_STATE", None), clip=TOP)
 shot("update-banner", "/orders", [(".top .chip.upd", 1), (".banner button", 2)], server=update_ready, reset=update_reset, clip=TOP)
@@ -503,7 +503,7 @@ shot("training-email", "/training/email", [("a[href='/training/export'] button",
                                            ("#train", 5)])
 shot("logs", "/logs", [("main > p:nth-of-type(2) a", 1), ("a[href='/logs/download'] button", 2), ("main pre", 3)])
 shot("bank", "/bank", [(".stats", 1), ("form[action='/bank/import']", 2), ("a[href='/bank/plaid']", 3),
-                       (".tabs", 4), ("tbody tr td:nth-child(5)", 5), ("tbody tr .acts", 6)],
+                       ("#charges", 4), ("tbody tr td:nth-child(6)", 5), ("tbody tr .acts", 6)],
      viewport={"width": 1360, "height": 1200}, needs=has_bank)
 shot("bank-plaid", "/bank/plaid", [(".panel:has(select[name=env])", 1), ("select[name=env]", 2)], needs=has_bank)
 KEYWORD_MARKS = ([("input[name=url]", 1), ("label:has(> input[name=ai])", 2), ("#kwline", 3), (".kw-add", 4),

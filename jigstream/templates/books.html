@@ -5,8 +5,8 @@
 .bf input,.bf select{width:100%;margin:0}.bf .wide{grid-column:1/-1}td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .bk{font-size:12px;color:var(--muted)}
 </style>
-<div class="phead"><h2>Books</h2><div style="display:flex;gap:8px"><a href="/books/quick" class="btn{{'' if on_phone else ' ghost'}}" title="A cash sale or a charge in a few taps">Quick add</a>{% if not on_phone %}<a href="/books/export.xlsx" class="btn" title="Sales, purchases, expenses, bank, owner money and inventory as one Excel file">Export to Excel</a>{% endif %}</div></div>
-<p class="muted">Your own money going in and out of the business, what you still hold at cost, and deposits that need a decision. A deposit is never a sale until you say so: check deposits are usually your own money. These are bookkeeping labels for your preparer, not tax advice.</p>
+{% include "_expense_tabs.html" %}
+<p class="muted intro">Your own money going in and out of the business, what you still hold at cost, and deposits that need a decision. A deposit is never a sale until you say so: check deposits are usually your own money. These are bookkeeping labels for your preparer, not tax advice.</p>
 <div class="stats">
 <a class="card" href="#b-owner">Put in by you <b>{{eq.contribution|money}}</b></a>
 <a class="card" href="#b-owner">Taken out by you <b>{{eq.draw|money}}</b></a>

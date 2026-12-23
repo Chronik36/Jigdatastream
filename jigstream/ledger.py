@@ -70,6 +70,8 @@ def close_matches(con):
     order from the same store near the same date. Each receipt or order is offered to one charge only."""
     claimed = {(r[0], r[1]) for r in con.execute(
         "SELECT match_kind, match_id FROM bank_transactions WHERE match_kind IS NOT NULL")}
+    from . import financials
+    claimed |= financials.claims(con)
     rejected = {tuple(r) for r in con.execute("SELECT tx_id, kind, target_id FROM ledger_rejects")}
     other_way = {r[0] for r in con.execute("SELECT id FROM expenses WHERE paid_with IS NOT NULL")}
     targets = [("expense", dict(r)) for r in con.execute(
@@ -110,6 +112,8 @@ def rows(con):
         "SELECT t.*, a.name AS account_name FROM bank_transactions t LEFT JOIN bank_accounts a ON a.id = t.account_id"
         " WHERE t.amount > 0 AND COALESCE(t.match_how, '') != 'ignored'")}
     paid = {(t["match_kind"], t["match_id"]): t for t in charges.values() if t["match_kind"]}
+    from . import financials
+    paid.update(financials.paid_by(con))  # a part of a split charge paid for it
     out = []
     for e in con.execute("SELECT * FROM expenses ORDER BY date DESC"):
         e = dict(e)
@@ -132,8 +136,8 @@ def rows(con):
         " (SELECT match_id FROM bank_transactions WHERE match_kind = 'order')"
         f" OR id IN ({','.join(str(t['id']) for k, t in close.values() if k == 'order') or 'NULL'})")}
     for t in charges.values():
-        if t["match_kind"] == "expense":
-            continue  # already on its receipt's row
+        if t["match_kind"] in ("expense", "split"):
+            continue  # already on its receipt's row (a split charge: on each part's receipt or order)
         row = {"kind": "charge", "date": t["date"], "name": t["description"], "detail": None, "category": None,
                "amount": t["amount"], "currency": t["currency"], "charge": t, "inbox": None}
         if t["match_kind"] == "order":

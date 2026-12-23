@@ -102,8 +102,7 @@ of the page. On a narrow window the sidebar hides behind the <b>☰</b> menu but
   "Dashboard: the year's spend, orders and checkouts at a glance.",
   "Orders: every order found in your email, with tracking and status.",
   "Inbox: read your Gmail inside BotTrack and teach the AI.",
-  "Expenses: what you spend on botting (proxies, bots, groups, servers).",
-  "Bank: which order or receipt each card charge paid for.",
+  "Financials: card charges, expenses, profit and books in one place. Match, split or remove any charge or expense.",
   "Training: teach the AI any task, including how it reads your emails.",
   "Drops: every checkout your bots reported, by site and drop date, with which proxies and addresses check out.",
   "Profiles: your bot profiles, groups, Mass Distribute and export.",
@@ -206,7 +205,7 @@ the receipt to Expenses, and a <i>Sale / payout</i> label adds the sale to the P
 
 <section id="expenses" data-title="Expenses">
 <h2>Expenses</h2>
-<div class="where">Sidebar → Tracking → <b>Expenses</b></div>
+<div class="where">Sidebar → Tracking → <b>Financials</b></div>
 <p>Receipts for botting: proxies, bots, cook groups, captcha solvers, servers, ACO services and accounts. There's no list of vendors to keep
 up to date; the AI decides from the receipt itself, so a new proxy company is picked up automatically. When a receipt comes through Stripe,
 PayPal or whop.com, it names the actual seller.</p>
@@ -274,7 +273,7 @@ If a receipt is missing, find it on <a href="#inbox">Inbox</a> and label it <b>B
 
 {% if "bank.bank_page" in pages %}<section id="bank" data-title="Bank & card charges">
 <h2>Bank &amp; card charges</h2>
-<div class="where">Sidebar → Tracking → <b>Bank</b>, or the link on Expenses</div>
+<div class="where">Sidebar → Tracking → <b>Financials</b> → <b>Charges</b></div>
 <p>Shows which order or botting receipt each charge on your cards paid for, so you can see at a glance what you've been charged for and
 spot anything that doesn't belong. Bringing charges in is free, either from statement files or straight from your bank.</p>
 {{ fig("bank", "The Bank & card charges page.", [
@@ -283,7 +282,7 @@ spot anything that doesn't belong. Bringing charges in is free, either from stat
   "Live bank sync: optional, pulls charges by itself every few hours. See below.",
   "Tabs: show all charges, only matched ones, only unmatched ones, and so on.",
   "Paid for: the order or receipt this charge belongs to. 'matched automatically' means BotTrack found it.",
-  "Match, Unmatch, Ignore or Auto-match a charge by hand."]) }}
+  "Sort a charge: what it paid for, a botting expense, several things (split it), or not business."]) }}
 <h4 id="bank-import">Importing a statement</h4>
 <ol class="steps">
 <li>On your bank or card website, open the account's activity and choose <b>Download</b> or <b>Export</b>.</li>
@@ -297,7 +296,11 @@ import again with <b>Charges show as negative</b> or <b>positive</b> chosen inst
 and the store's name is in the bank's description (or it's the only one that fits). When it isn't sure, it leaves the charge for you.</p>
 <ul>
 <li><span class="ui">Match</span> opens a search of your orders and receipts so you can pick the right one.</li>
-<li><span class="ui">Ignore</span> is for charges that have nothing to do with botting, like groceries or rent.</li>
+<li><span class="ui">Sort</span> (or tap the row) opens one box for the charge: <b>It paid for…</b> picks the order or receipt,
+<b>Botting expense</b> adds one with no email receipt, <b>Several things</b> splits it (a $100 charge can be $40 of one product,
+$30 of another and $30 that wasn't business), and <b>Not business</b> leaves it out of every total.</li>
+<li><span class="ui">Remove entirely</span> deletes a charge, or an expense, for good: importing the same statement again, the next bank
+sync or a fresh start won't bring it back. The list at the bottom of Charges can bring one back.</li>
 <li><b>Or add it as a botting expense</b> (in the Match window) is for a proxy, bot or server charge that never sent an email receipt.</li>
 <li><span class="ui">Match again</span> re-checks every charge you haven't decided yourself.</li>
 <li><span class="ui">Export CSV</span> downloads the transactions you have on screen (the tab, account and search you picked) as a spreadsheet file: date, account, description, charge or refund, amount, and the order or receipt each one paid for. <span class="ui">Export everything</span> downloads every imported and synced transaction. The file is saved on your Mac only.</li>

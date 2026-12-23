@@ -1,37 +1,165 @@
+{# Sort one bank or card charge: what it paid for (an order or receipt), a botting expense with no receipt, several
+   things at once (split it into parts), or not business. openMatch(tx_id) opens it. Needs `categories`. #}
 <style>
 .opt{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px}
-.opt .grow{flex:1}.opt button{padding:4px 12px;font-size:12px}
-body dialog .db{padding:16px 22px;max-height:65vh;overflow:auto}
+.opt .grow{flex:1;min-width:0}.opt button{padding:4px 12px;font-size:12px}
+body dialog#matchdlg{width:min(720px,96vw)}
+body dialog#matchdlg .db{padding:14px 22px 18px;max-height:70vh;overflow:auto}
+.seg{display:flex;gap:4px;flex-wrap:wrap;margin:2px 0 14px}.seg button{flex:1 1 0;min-width:110px;justify-content:center;padding:8px 10px;font-size:13px;
+  background:transparent;border:1px solid var(--line-2);color:var(--muted)}
+.seg button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.mpane{display:none}.mpane.on{display:block}
+.mnow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;padding:8px 12px;border-radius:10px;background:var(--surface-2);margin-bottom:12px}
+.mnow form{margin:0}.mnow button{padding:3px 10px;font-size:12px}
+.sprow{display:grid;grid-template-columns:96px minmax(0,1.1fr) minmax(0,1fr) 28px;gap:6px;align-items:center;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.sprow input,.sprow select{margin:0;width:100%;min-width:0}
+.sprow .spx{grid-column:1/-2;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+.sprow .x{padding:0;width:28px;height:28px;justify-content:center;background:transparent;border:0;color:var(--muted);font-size:18px}
+.spfoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px}
+.spleft{flex:1;font-size:13px}.spleft b.bad{color:var(--red)}.spleft b.ok{color:var(--green)}
+#sperr{color:var(--red);font-size:13px;margin:6px 0 0}
+@media (max-width:560px){.sprow{grid-template-columns:84px minmax(0,1fr) 28px}.sprow .cat{grid-column:1/-2}.sprow .spx{grid-template-columns:1fr}}
 </style>
-<dialog id="matchdlg"><div class="dh"><h3 id="mtitle">Match charge</h3><button class="x" onclick="matchdlg.close()">×</button></div>
-<div class="db"><p class="muted" id="msub"></p>
+<dialog id="matchdlg"><div class="dh"><h3 id="mtitle">Sort this charge</h3><button class="x" type="button" onclick="matchdlg.close()">×</button></div>
+<div class="db"><p class="muted" id="msub" style="margin-top:0"></p>
+<div class="mnow" id="mnow" hidden><span id="mnowtext" style="flex:1"></span>
+<form method="post" id="mauto"><input type="hidden" name="action" value="auto"><button class="ghost" title="Forget this and let BotTrack match it automatically">Start over</button></form></div>
+<div class="seg" role="tablist">
+<button type="button" data-pane="match" class="on">It paid for…</button>
+<button type="button" data-pane="exp">Botting expense</button>
+<button type="button" data-pane="split">Several things</button>
+<button type="button" data-pane="none">Not business</button></div>
+
+<div class="mpane on" id="p-match">
 <input id="msearch" placeholder="Search another store, order number or amount" style="width:100%;margin:0 0 12px">
-<div id="mopts"></div>
-<h3 style="margin-top:16px">Or add it as a botting expense</h3>
-<p class="muted">For a proxy, bot or server charge that never sent an email receipt.</p>
-<form method="post" id="mexp"><input type="hidden" name="action" value="expense">
-<input name="vendor" id="mvendor" placeholder="Vendor" size="22"><select name="category">{% for c in categories %}<option value="{{c}}">{{c|replace("_", " ")}}</option>{% endfor %}</select>
-<button>Add expense</button></form></div></dialog>
+<div id="mopts"></div></div>
+
+<div class="mpane" id="p-exp"><p class="muted" style="margin-top:0">A proxy, bot or server charge that never sent an email receipt. It's added to your expenses, paid by this charge.</p>
+<form method="post" id="mexp" style="display:flex;gap:8px;flex-wrap:wrap;margin:0"><input type="hidden" name="action" value="expense">
+<input name="vendor" id="mvendor" placeholder="Who you paid" style="flex:2 1 180px;margin:0"><select name="category" style="flex:1 1 140px;margin:0">{% for c in categories %}<option value="{{c}}">{{c|replace("_", " ")|capitalize}}</option>{% endfor %}</select>
+<button>Add expense</button></form></div>
+
+<div class="mpane" id="p-split"><p class="muted" style="margin-top:0">One charge, several things: say what each part was. Business parts become expenses, products become orders (or pick the one it was), and what wasn't business is left out of everything.</p>
+<div id="sprows"></div>
+<div class="spfoot"><span class="spleft" id="spleft"></span><button type="button" class="ghost" onclick="addPart()">+ Add a part</button>
+<button type="button" id="spsave" onclick="saveSplit()">Save split</button></div>
+<p id="sperr" hidden></p>
+<form method="post" id="munsplit" style="margin:10px 0 0;display:none" data-confirm="Put it back to one charge? Expenses and orders the split made are removed."><button class="ghost danger">Undo the split</button></form></div>
+
+<div class="mpane" id="p-none"><p class="muted" style="margin-top:0">Groceries, rent, a personal buy: nothing to do with the business.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<form method="post" id="mignore" style="margin:0"><input type="hidden" name="action" value="ignore"><button title="Kept on your statement list, left out of every total">Not business</button></form>
+<form method="post" id="mremove" style="margin:0" data-confirm="Remove this charge for good? It's left out of everything, and skipped if the same statement or bank sync sends it again."><button class="ghost danger" title="Gone from every list, and never imported again">Remove entirely</button></form></div>
+<p class="muted small" style="margin:10px 0 0">Part business, part not? Use <a href="#" onclick="pane('split');return false">Several things</a>.</p></div>
+</div></dialog>
 <script>
 const matchdlg = document.getElementById('matchdlg');
-let current = null, timer = null;
+const SPLIT_CATS = {{ categories|list|tojson }};
+let current = null, timer = null, info = null;
 function money(n) { return '$' + Number(n || 0).toFixed(2); }
 function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
+function pane(name) {
+  document.querySelectorAll('#matchdlg .seg button').forEach(b => b.classList.toggle('on', b.dataset.pane === name));
+  document.querySelectorAll('#matchdlg .mpane').forEach(p => p.classList.toggle('on', p.id === 'p-' + name));
+  if (name === 'split' && !document.querySelector('#sprows .sprow')) startSplit();
+}
+document.querySelectorAll('#matchdlg .seg button').forEach(b => b.addEventListener('click', () => pane(b.dataset.pane)));
+function nowText(d) {
+  if (d.match_kind === 'split') return 'Split into ' + d.parts.length + ' parts.';
+  if (d.match_kind === 'order' || d.match_kind === 'expense') return 'Matched to ' + (d.match_kind === 'order' ? 'an order' : 'a receipt') + (d.match_how === 'auto' ? ' automatically.' : '.');
+  if (d.match_how === 'ignored') return 'Marked not business.';
+  return '';
+}
 function load(q) {
   fetch('/bank/' + current + '/candidates' + (q ? '?q=' + encodeURIComponent(q) : '')).then(r => r.json()).then(d => {
+    if (!q) info = d;
     document.getElementById('mtitle').textContent = d.description;
-    document.getElementById('msub').textContent = d.date + ' · ' + money(d.amount) + (q ? '' : ' · orders and receipts of this amount near this date:');
+    document.getElementById('msub').textContent = d.date + ' · ' + money(d.amount);
+    const now = nowText(d);
+    document.getElementById('mnow').hidden = !now; document.getElementById('mnowtext').textContent = now;
     if (!document.getElementById('mvendor').value) document.getElementById('mvendor').value = d.description;
-    document.getElementById('mopts').innerHTML = d.options.length ? d.options.map(o =>
+    document.getElementById('mopts').innerHTML = (q ? '' : '<p class="muted small" style="margin:0 0 8px">Orders and receipts of this amount near this date:</p>') + (d.options.length ? d.options.map(o =>
       `<form method="post" action="/bank/${current}/match" class="opt"><input type="hidden" name="action" value="match">
        <input type="hidden" name="target" value="${o.kind}:${o.id}"><span class="grow"><b>${esc(o.name)}</b> <span class="muted">${esc(o.ref || '')}</span><br>
        <span class="muted">${o.kind === 'order' ? 'Order' : 'Botting receipt'} · ${esc(o.day || '')} · ${money(o.amount)}${o.named ? ' · name matches' : ''}</span></span>
-       <button>Match</button></form>`).join('') : '<p class="muted">Nothing found. Try searching by store name or amount.</p>';
+       <button>Match</button></form>`).join('') : '<p class="muted">Nothing of this exact amount. Search by store or amount, or if it paid for several things use <a href="#" onclick="pane(\'split\');return false">Several things</a>.</p>');
+    if (!q) {
+      document.getElementById('munsplit').style.display = d.match_kind === 'split' ? 'block' : 'none';
+      document.getElementById('sprows').innerHTML = '';
+      if (d.match_kind === 'split') { d.parts.forEach(p => addPart(p)); pane('split'); }
+      else pane(d.match_how === 'ignored' ? 'none' : 'match');
+      left();
+    }
   });
 }
 function openMatch(id) {
-  current = id; document.getElementById('msearch').value = ''; document.getElementById('mvendor').value = '';
-  document.getElementById('mexp').action = '/bank/' + id + '/match'; load(''); matchdlg.showModal();
+  current = id; info = null; document.getElementById('msearch').value = ''; document.getElementById('mvendor').value = '';
+  document.getElementById('sprows').innerHTML = ''; document.getElementById('sperr').hidden = true;
+  ['mexp', 'mignore', 'mauto'].forEach(f => document.getElementById(f).action = '/bank/' + id + '/match');
+  document.getElementById('mremove').action = '/bank/' + id + '/remove';
+  document.getElementById('munsplit').action = '/bank/' + id + '/unsplit';
+  pane('match'); load(''); matchdlg.showModal();
 }
 document.getElementById('msearch').addEventListener('input', e => { clearTimeout(timer); timer = setTimeout(() => load(e.target.value.trim()), 250); });
+
+// ---- splitting ----
+const cents = v => Math.round(parseFloat(String(v || '').replace(/[$,]/g, '')) * 100) || 0;
+function linkOptions(kind, picked) {
+  const near = (info && info.nearby || []).filter(o => o.kind === (kind === 'product' ? 'order' : 'expense'));
+  const first = kind === 'product' ? 'Make a new order' : 'Make a new expense';
+  return `<option value="">${first}</option>` + near.map(o =>
+    `<option value="${o.id}" ${String(o.id) === String(picked || '') ? 'selected' : ''}>${esc(o.name)}${o.ref ? ' · ' + esc(String(o.ref).slice(0, 30)) : ''} · ${money(o.amount)}</option>`).join('');
+}
+function rowKind(row) {
+  const kind = row.querySelector('.k').value;
+  row.querySelector('.cat').style.visibility = kind === 'expense' ? '' : 'hidden';
+  const link = row.querySelector('.ln');
+  link.hidden = kind === 'personal';
+  if (!link.hidden) link.innerHTML = linkOptions(kind, link.dataset.picked);
+}
+function addPart(p) {
+  p = p || {};
+  const leftNow = info ? cents(info.amount) - Array.from(document.querySelectorAll('#sprows .a')).reduce((s, i) => s + cents(i.value), 0) : 0;
+  const row = document.createElement('div'); row.className = 'sprow';
+  row.innerHTML = `<input class="a" inputmode="decimal" placeholder="0.00" aria-label="Amount" value="${p.amount != null ? Number(p.amount).toFixed(2) : (leftNow > 0 ? (leftNow / 100).toFixed(2) : '')}">
+    <select class="k" aria-label="What this part was"><option value="product">Product for resale</option><option value="expense">Business expense</option><option value="personal">Not business</option></select>
+    <select class="cat" aria-label="Expense category">${SPLIT_CATS.map(c => `<option value="${c}">${c.replace(/_/g, ' ').replace(/^./, m => m.toUpperCase())}</option>`).join('')}</select>
+    <button type="button" class="x" title="Remove this part" aria-label="Remove this part">×</button>
+    <div class="spx"><input class="n" maxlength="120" placeholder="What it was, e.g. Booster box" value="${esc(p.note || '')}"><select class="ln" aria-label="Which order or receipt"></select></div>`;
+  row.querySelector('.k').value = p.kind || 'product';
+  if (p.category) row.querySelector('.cat').value = p.category;
+  row.querySelector('.ln').dataset.picked = p.order_id || p.expense_id || '';
+  row.querySelector('.k').addEventListener('change', () => { row.querySelector('.ln').dataset.picked = ''; rowKind(row); });
+  row.querySelector('.ln').addEventListener('change', e => { e.target.dataset.picked = e.target.value; });
+  row.querySelector('.a').addEventListener('input', left);
+  row.querySelector('.x').addEventListener('click', () => { row.remove(); left(); });
+  document.getElementById('sprows').appendChild(row); rowKind(row); left();
+}
+function startSplit() {
+  if (!info) return;
+  // Already matched to an order or receipt: that's the first part, so it isn't made twice.
+  const first = {amount: info.amount, kind: 'product'};
+  if (info.match_kind === 'order') first.order_id = info.match_id;
+  if (info.match_kind === 'expense') Object.assign(first, {kind: 'expense', expense_id: info.match_id});
+  addPart(first); addPart({kind: 'personal'});
+}
+function left() {
+  if (!info) return;
+  const rest = cents(info.amount) - Array.from(document.querySelectorAll('#sprows .a')).reduce((s, i) => s + cents(i.value), 0);
+  const n = document.querySelectorAll('#sprows .sprow').length;
+  document.getElementById('spleft').innerHTML = rest === 0 ? `<b class="ok">Adds up to ${money(info.amount)}</b>`
+    : `Left to split: <b class="bad">${rest < 0 ? '-' : ''}${money(Math.abs(rest) / 100)}</b> of ${money(info.amount)}`;
+  document.getElementById('spsave').disabled = rest !== 0 || n < 2;
+}
+function saveSplit() {
+  const parts = Array.from(document.querySelectorAll('#sprows .sprow')).map(r => {
+    const kind = r.querySelector('.k').value, link = r.querySelector('.ln').value;
+    return {amount: r.querySelector('.a').value, kind, category: r.querySelector('.cat').value, note: r.querySelector('.n').value,
+            order_id: kind === 'product' ? link : '', expense_id: kind === 'expense' ? link : ''};
+  });
+  const err = document.getElementById('sperr'); err.hidden = true;
+  fetch('/bank/' + current + '/split', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({parts})})
+    .then(r => r.json()).then(j => { if (j.ok) location.reload(); else { err.textContent = j.error || "Couldn't save it."; err.hidden = false; } })
+    .catch(() => { err.textContent = "Couldn't save it."; err.hidden = false; });
+}
 </script>

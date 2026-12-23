@@ -238,6 +238,7 @@ def account_for(con, name, source="file", institution=None, mask=None, plaid_ite
 
 def import_rows(con, account_id, rows, source):
     """Add rows to an account, skipping ones already imported. Returns (added, skipped)."""
+    from . import financials
     ensure(con)
     seen, added, skipped = {}, 0, 0
     for r in rows:
@@ -251,6 +252,9 @@ def import_rows(con, account_id, rows, source):
             base = f"{account_id}|{r['date']}|{r['amount']:.2f}|{desc}"
             seen[base] = seen.get(base, 0) + 1
             uid = "csv:" + hashlib.sha256(f"{base}|{seen[base]}".encode()).hexdigest()[:32]
+        if financials.is_removed(con, "charge", uid):  # you removed it for good on Financials
+            skipped += 1
+            continue
         cur = con.execute(
             "INSERT OR IGNORE INTO bank_transactions (uid, account_id, date, description, amount, currency, pending,"
             " category, source, imported_at, time) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -317,6 +321,9 @@ def candidates(con, tx, include_claimed=False):
     claimed = set() if include_claimed else {
         (r[0], r[1]) for r in con.execute(
             "SELECT match_kind, match_id FROM bank_transactions WHERE match_kind IS NOT NULL AND id != ?", (tx["id"],))}
+    if not include_claimed:  # orders and receipts a split charge's parts already pay for
+        from . import financials
+        claimed |= financials.claims(con)
     lo, hi = (when - timedelta(days=DAYS_AFTER)).isoformat(), (when + timedelta(days=DAYS_BEFORE)).isoformat()
     amount = round(abs(tx["amount"]), 2)
     found = []
@@ -469,6 +476,8 @@ def set_match(con, tx_id, kind=None, match_id=None, how="manual"):
     ensure(con)
     if kind not in (None, "order", "expense"):
         return
+    from . import financials
+    financials.unsplit(con, tx_id, commit=False)  # a split charge becomes one piece again
     if kind:  # one charge per order or receipt
         con.execute("UPDATE bank_transactions SET match_kind = NULL, match_id = NULL, match_how = 'manual'"
                     " WHERE match_kind = ? AND match_id = ? AND id != ?", (kind, match_id, tx_id))
@@ -480,6 +489,8 @@ def set_match(con, tx_id, kind=None, match_id=None, how="manual"):
 def reset_match(con, tx_id):
     """Forget your choice so the automatic matching decides again."""
     ensure(con)
+    from . import financials
+    financials.unsplit(con, tx_id, commit=False)
     con.execute("UPDATE bank_transactions SET match_kind = NULL, match_id = NULL, match_how = NULL WHERE id = ?",
                 (tx_id,))
     con.commit()
@@ -504,6 +515,10 @@ def add_as_expense(con, tx_id, vendor, category):
 
 def delete_account(con, account_id):
     ensure(con)
+    from . import financials
+    for (tx_id,) in con.execute("SELECT id FROM bank_transactions WHERE account_id = ? AND match_kind = 'split'",
+                                (account_id,)).fetchall():
+        financials.unsplit(con, tx_id, commit=False)
     con.execute("DELETE FROM expenses WHERE message_id IN (SELECT 'bank:' || uid FROM bank_transactions"
                 " WHERE account_id = ?)", (account_id,))
     con.execute("DELETE FROM bank_transactions WHERE account_id = ?", (account_id,))
@@ -530,7 +545,7 @@ def transactions(con, show="all", account_id=None, limit=2000):
     where.append({"matched": "t.match_kind IS NOT NULL",
                   "orders": "t.match_kind = 'order'", "receipts": "t.match_kind = 'expense'",
                   "unmatched": "t.match_kind IS NULL AND COALESCE(t.match_how, '') != 'ignored' AND t.amount > 0",
-                  "ignored": "t.match_how = 'ignored'",
+                  "ignored": "t.match_how = 'ignored'", "split": "t.match_kind = 'split'",
                   "refunds": "t.amount < 0"}.get(show, "1"))
     q = ("SELECT t.*, a.name AS account_name, a.source AS account_source, a.institution AS account_institution,"
          " a.mask AS account_mask,"
@@ -570,13 +585,19 @@ def export_csv(con, show="all", account_id=None, search=""):
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(EXPORT_HEADERS)
-    for t in export_rows(con, show, account_id, search):
+    rows = export_rows(con, show, account_id, search)
+    from . import financials
+    split = financials.parts_for(con, [t["id"] for t in rows if t.get("match_kind") == "split"])
+    for t in rows:
+        t["parts"] = split.get(t["id"])
         if t.get("match_kind") == "order":
             paid, who = "Order", t.get("order_retailer")
         elif t.get("match_kind") == "expense":
             paid, who = "Receipt", t.get("expense_vendor")
+        elif t.get("match_kind") == "split":
+            paid, who = "Split", "; ".join(f"{p['amount']:.2f} {_part_label(p)}" for p in t.get("parts") or [])
         elif t.get("match_how") == "ignored":
-            paid, who = "Ignored", None
+            paid, who = "Not business", None
         else:
             paid, who = ("Not matched" if (t.get("amount") or 0) > 0 else ""), None
         status = t.get("order_status") if paid == "Order" else None
@@ -593,12 +614,20 @@ def export_csv(con, show="all", account_id=None, search=""):
     return out.getvalue()
 
 
+def _part_label(p):
+    if p["kind"] == "product":
+        return "product" + (f" ({p['note']})" if p.get("note") else "")
+    if p["kind"] == "personal":
+        return "not business" + (f" ({p['note']})" if p.get("note") else "")
+    return (p.get("category") or "other").replace("_", " ") + " expense" + (f" ({p['note']})" if p.get("note") else "")
+
+
 def stats(con):
     ensure(con)
     r = con.execute(
         "SELECT COUNT(*) n, SUM(amount > 0) charges,"
         " SUM(CASE WHEN amount > 0 THEN amount END) spent,"
-        " SUM(match_kind = 'order') orders, SUM(match_kind = 'expense') expenses,"
+        " SUM(match_kind = 'order') orders, SUM(match_kind = 'expense') expenses, SUM(match_kind = 'split') split,"
         " SUM(match_kind IS NULL AND COALESCE(match_how, '') != 'ignored' AND amount > 0) unmatched,"
         " SUM(CASE WHEN match_kind IS NOT NULL THEN amount END) matched_amount"
         " FROM bank_transactions").fetchone()
