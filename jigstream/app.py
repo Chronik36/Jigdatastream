@@ -200,6 +200,8 @@ def create_app(db_path=None):
                     progress("Checking saved prices against their emails...")
                     try:
                         pricecheck.clean_made_up(con())
+                        from . import booktrain
+                        booktrain.apply_orders(con())  # orders your bookkeeping sheet keeps: its totals and cancels
                         pricecheck.recheck(config, Store(con()), stop=sync_state["stop"].is_set)
                     except Exception:
                         logger.exception("re-checking saved prices failed")

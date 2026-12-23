@@ -113,3 +113,48 @@ def test_one_time_cleanup_takes_out_made_up_money_but_not_hand_fixes():
     assert totals == {"102000000000003": None, "102000000000004": 41.0}
     assert store.db.execute("SELECT COUNT(*) FROM sales").fetchone()[0] == 0
     assert pricecheck.clean_made_up(store.db) == 0  # once
+
+
+SHEET = {
+    "Retailer Orders": [
+        ["Retailer", "Order number", "Email date", "Type", "Email kind", "Total", "Card last 4", "Items", "Status",
+         "Owner revision (type here)"],
+        ["Shop", "QZ-100001", "2026-10-01", "Purchase", "order", "$43.29", "0000", "Plush Toy x2", "Active", ""],
+        ["Shop", "QZ-100002", "2026-10-01", "Purchase", "order", "$20.00", "", "Mini Plush x1", "Active", ""],
+        ["Shop", "QZ-100002", "2026-10-03", "Refund", "refund", "$20.00", "", "", "Refund", ""],
+        ["Shop", "QZ-100003", "2026-10-01", "Purchase", "order", "$10.00", "", "", "Duplicate", ""],
+        ["Shop", "QZ-100004", "2026-10-01", "Purchase", "order", "$15.00", "", "Pin x1", "Active", "cancelled"],
+    ],
+    "Mercari Sales": [["Order number", "Total"], ["QZ-900001", "$99.00"]],  # sales, not your orders
+}
+
+
+def test_the_sheets_orders_are_read_with_their_real_totals_and_status():
+    orders = booktrain.orders_of(SHEET)
+    assert orders["QZ100001"]["total"] == 43.29 and orders["QZ100001"]["status"] is None
+    assert orders["QZ100002"]["status"] == "refunded"
+    assert orders["QZ100004"]["status"] == "cancelled"  # the owner's revision wins
+    assert "QZ100003" not in orders and "QZ900001" not in orders
+    assert booktrain.items_of("Plush Toy x2; Pin (qty inferred from total)") == [
+        {"name": "Plush Toy", "quantity": 2, "price": None}, {"name": "Pin", "quantity": 1, "price": None}]
+
+
+def test_reading_an_email_takes_the_sheets_total_and_saved_orders_are_set_to_it():
+    store = Store(db.connect(":memory:"))
+    booktrain.save(store.db, [], set(), booktrain.orders_of(SHEET))
+    llm = Counting({"kind": "order", "retailer": "Shop", "order_number": "QZ-100001", "total": 21.0,
+                    "items": [], "shipping_status": "ordered"})
+    confirm = email("Thanks for your order", "Order #QZ-100001 Plush Toy $21.00\nTotal $21.00",
+                    sender="Shop <orders@shop.example>")
+    sync.run_sync(Config(), store, emails=[confirm], llm=llm, log=lambda *a, **k: None)
+    (order,) = store.orders()
+    assert order["total"] == 43.29 and order["items"][0]["name"] == "Plush Toy"
+    # An order saved before the sheet was read, with a wrong total, is set to the sheet's; a typed price stays.
+    store.db.execute("UPDATE tracked_orders SET total = 5 WHERE id = ?", (order["id"],))
+    assert booktrain.apply_orders(store.db) == 1
+    assert store.orders()[0]["total"] == 43.29
+    pricecheck.set_price(store, "order", order["id"], 40.0)
+    assert booktrain.apply_orders(store.db) == 0 and store.orders()[0]["total"] == 40.0
+    c = booktrain.compare(store.db)
+    assert (c["sheet"], c["found"], c["other_total"]) == (3, 1, 1)
+    assert {m["order_number"] for m in c["missing"]} == {"QZ100002", "QZ100004"}

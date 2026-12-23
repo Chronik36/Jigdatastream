@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS book_rules (
 CREATE TABLE IF NOT EXISTS book_cancels (
     order_number TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS book_orders (
+    order_number TEXT PRIMARY KEY, retailer TEXT, total REAL, items TEXT, status TEXT, card TEXT,
+    created TEXT DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -195,6 +199,157 @@ def emails_and_cancels(tabs):
     return emails, cancelled
 
 
+def _money(text):
+    m = re.search(r"-?\d[\d,]*(?:\.\d+)?", (text or "").replace("$", ""))
+    try:
+        return round(abs(float(m.group(0).replace(",", ""))), 2) if m else None
+    except ValueError:
+        return None
+
+
+# Tabs that hold sales, payouts, card or bank lines, not orders you placed.
+NOT_PURCHASES = re.compile(r"sale|payout|transaction|charge|bank|card|expense|inventory|p&l|schedule|summary|receipt",
+                           re.I)
+
+
+def orders_of(tabs):
+    """{order number: {"retailer", "total", "items", "status", "card"}} from every tab with an Order number column
+    and a Total column: the orders the sheet keeps, with what each really cost. A row's Type or Status (and the
+    owner's revision, which wins) says whether it was a purchase, a cancel or a refund; purchase rows give the
+    total, and an order is "cancelled" when any of its rows says so, "refunded" when its refunds cover the total."""
+    from .stuck import _number
+    found = {}
+    for name, rows in tabs.items():
+        if NOT_PURCHASES.search(name or ""):
+            continue
+        hi = next((i for i, r in enumerate(rows[:5]) if _find(r, "order number", "order id", starts=True) is not None
+                   and _find(r, "total", "order total", "amount") is not None), None)
+        if hi is None:
+            continue
+        header = rows[hi]
+        num = _find(header, "order number", "order id", starts=True)
+        tot = _find(header, "order total", "total", "amount")
+        shop = _find(header, "retailer", "store", "merchant")
+        items = _find(header, "items", "item", "product", "what it is from the email", "what it is", starts=True)
+        kinds = [i for i in (_find(header, "type"), _find(header, "status"), _find(header, "kind")) if i is not None]
+        rev = _find(header, "owner revision", starts=True)
+        card = _find(header, "card last", "card", starts=True)
+        for r in rows[hi + 1:]:
+            cell = lambda i: ((r[i] if i is not None and i < len(r) else "") or "").strip()  # noqa: E731
+            n = _number(cell(num))
+            if len(n) < 5 or not re.search(r"\d", n):
+                continue
+            labels = [label_of(cell(i)) for i in kinds] + [label_of(cell(rev))]
+            words = " ".join(cell(i) for i in kinds + [rev]).lower()
+            if re.search(r"\b(duplicate|other|ignore|not mine|personal)\b", words) and "cancelled" not in labels:
+                continue  # a copy of a row already counted, or not a purchase
+            o = found.setdefault(n, {"retailer": None, "total": None, "items": None, "status": None, "card": None,
+                                     "refunded": 0.0})
+            o["retailer"] = o["retailer"] or cell(shop) or None
+            o["card"] = o["card"] or (re.sub(r"\D", "", cell(card))[-4:] or None)
+            amount = _money(cell(tot))
+            if label_of(cell(rev)) == "cancelled" or "cancelled" in labels:
+                o["status"] = "cancelled"
+            elif "refunded" in labels:
+                o["refunded"] += amount or 0
+            elif amount is not None and o["total"] is None:
+                o["total"] = amount
+                o["items"] = o["items"] or cell(items) or None
+    for o in found.values():
+        if o["status"] is None and o["total"] and o["refunded"] >= o["total"] - 0.01:
+            o["status"] = "refunded"
+        o.pop("refunded")
+    return found
+
+
+def items_of(text):
+    """[{"name", "quantity", "price": None}] from the sheet's items cell ("Plush Toy x3; Booster Box x1")."""
+    out = []
+    for part in re.split(r";\s*", text or ""):
+        part = re.sub(r"\s*[(\[][^)\]]*[)\]]\s*$", "", part.strip())  # "(qty inferred from total)", "[REVIEW...]"
+        part = re.sub(r"<https?://[^>]*>", "", part).strip()
+        if not part:
+            continue
+        m = re.match(r"(.+?)\s+x(\d+(?:\.\d+)?)(?:\s*@\s*[\d.]+)?$", part)
+        name, qty = (m.group(1), float(m.group(2))) if m else (part, 1)
+        out.append({"name": name.strip(), "quantity": int(qty) if qty == int(qty) else qty, "price": None})
+    return out
+
+
+def book_orders(con):
+    """{order number: row} the sheet keeps on this Mac."""
+    ensure(con)
+    return {r["order_number"]: dict(r) for r in con.execute("SELECT * FROM book_orders")}
+
+
+def use_truth(result, known):
+    """An order read from email, with what your sheet says about the same order number: its real total (the
+    model never guesses one again), its cancel or refund, and its items when the email gave none. known is
+    book_orders(); returns result (changed in place) and whether the sheet had it."""
+    from .stuck import _number
+    if not known or result.get("kind") != "order":
+        return result, False
+    o = known.get(_number(result.get("order_number")))
+    if not o:
+        return result, False
+    if o["total"] is not None:
+        result["total"] = o["total"]
+    if o["status"] in ("cancelled", "refunded"):
+        result["shipping_status"] = o["status"]
+    if not result.get("items") and o["items"]:
+        result["items"] = items_of(o["items"])
+    return result, True
+
+
+def apply_orders(con):
+    """Saved orders whose number the sheet has get the sheet's total (unless you typed a price yourself) and its
+    cancel or refund (unless you set the status by hand). Returns how many orders changed."""
+    from .stuck import _number
+    known = book_orders(con)
+    if not known:
+        return 0
+    changed = 0
+    for r in con.execute("SELECT id, order_number, total, shipping_status, COALESCE(total_manual, 0) AS tm,"
+                         " COALESCE(status_manual, 0) AS sm FROM tracked_orders WHERE order_number IS NOT NULL"
+                         ).fetchall():
+        o = known.get(_number(r["order_number"]))
+        if not o:
+            continue
+        sets = {}
+        if not r["tm"] and o["total"] is not None and (r["total"] is None or abs(r["total"] - o["total"]) > 0.005):
+            sets["total"] = o["total"]
+        if not r["sm"] and o["status"] in ("cancelled", "refunded") and r["shipping_status"] != o["status"]:
+            sets["shipping_status"] = o["status"]
+        if sets:
+            con.execute(f"UPDATE tracked_orders SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+                        (*sets.values(), r["id"]))
+            changed += 1
+    con.commit()
+    if changed:
+        logger.info("bookkeeping sheet: %d saved order(s) set to the sheet's total or status", changed)
+    return changed
+
+
+def compare(con, known=None):
+    """How BotTrack's orders stand against the sheet's: counts, and the order numbers BotTrack hasn't found
+    (shown on this Mac only)."""
+    from .stuck import _number
+    known = known if known is not None else book_orders(con)
+    mine = {}
+    for r in con.execute("SELECT order_number, total, shipping_status FROM tracked_orders WHERE order_number IS NOT NULL"):
+        mine.setdefault(_number(r["order_number"]), dict(r))
+    out = {"sheet": len(known), "found": 0, "same_total": 0, "other_total": 0, "missing": []}
+    for n, o in known.items():
+        m = mine.get(n)
+        if not m:
+            out["missing"].append({"order_number": n, "retailer": o["retailer"], "total": o["total"]})
+            continue
+        out["found"] += 1
+        if o["total"] is not None and m["total"] is not None:
+            out["same_total" if abs(o["total"] - m["total"]) < 0.01 else "other_total"] += 1
+    return out
+
+
 # ---- subject shapes and rules ----
 
 def shape(subject):
@@ -271,9 +426,17 @@ def check(emails):
 
 # ---- saving and using what was learned ----
 
-def save(con, rules, cancelled):
-    """Keep the rules and the cancelled order numbers on this Mac, then cancel the orders they explain."""
+def save(con, rules, cancelled, orders=None):
+    """Keep the rules, the cancelled order numbers and the sheet's orders on this Mac, then cancel the orders they
+    explain and give saved orders the sheet's totals."""
     ensure(con)
+    for n, o in (orders or {}).items():
+        con.execute("INSERT INTO book_orders (order_number, retailer, total, items, status, card) VALUES (?,?,?,?,?,?)"
+                    " ON CONFLICT (order_number) DO UPDATE SET retailer = excluded.retailer, total = excluded.total,"
+                    " items = excluded.items, status = excluded.status, card = excluded.card",
+                    (n, o["retailer"], o["total"], o["items"], o["status"], o["card"]))
+        if o["status"] == "cancelled":
+            cancelled = set(cancelled) | {n}
     for r in rules:
         con.execute("INSERT INTO book_rules (sender_domain, shape, label, seen) VALUES (?,?,?,?)"
                     " ON CONFLICT (sender_domain, shape) DO UPDATE SET label = excluded.label, seen = excluded.seen",
@@ -281,7 +444,7 @@ def save(con, rules, cancelled):
     con.executemany("INSERT OR IGNORE INTO book_cancels (order_number) VALUES (?)", [(n,) for n in cancelled])
     con.commit()
     from . import cancels
-    marked = cancels.reconcile(con)
+    marked = cancels.reconcile(con) + apply_orders(con)
     logger.info("bookkeeping sheet: %d rule(s), %d cancelled order number(s) kept, %d order(s) newly cancelled",
                 len(rules), len(cancelled), marked)
     return marked
@@ -327,6 +490,7 @@ def forget(con):
     ensure(con)
     con.execute("DELETE FROM book_rules")
     con.execute("DELETE FROM book_cancels")
+    con.execute("DELETE FROM book_orders")
     con.commit()
 
 
@@ -341,13 +505,16 @@ def _con():
 
 def _counts(con):
     return {"rules": con.execute("SELECT COUNT(*) FROM book_rules").fetchone()[0],
-            "cancels": con.execute("SELECT COUNT(*) FROM book_cancels").fetchone()[0]}
+            "cancels": con.execute("SELECT COUNT(*) FROM book_cancels").fetchone()[0],
+            "orders": con.execute("SELECT COUNT(*) FROM book_orders").fetchone()[0]}
 
 
 @bp.get("/training/sheet")
 def page():
     con = _con()
-    return render_template("training_sheet.html", have=_counts(con), report=None, min_seen=MIN_SEEN)
+    have = _counts(con)
+    return render_template("training_sheet.html", have=have, report=None, min_seen=MIN_SEEN,
+                           compared=compare(con) if have["orders"] else None)
 
 
 @bp.post("/training/sheet")
@@ -357,11 +524,13 @@ def upload():
         flash("Pick your bookkeeping sheet first (.xlsx or .csv).")
         return redirect("/training/sheet")
     try:
-        emails, cancelled = emails_and_cancels(read_file(f.read(), f.filename))
+        tabs = read_file(f.read(), f.filename)
+        emails, cancelled = emails_and_cancels(tabs)
+        orders = orders_of(tabs)
     except BadFile as e:
         flash(str(e))
         return redirect("/training/sheet")
-    if not emails and not cancelled:
+    if not emails and not cancelled and not orders:
         flash("No tab in that file has a Subject column with a Type or Kind column, or an Order number column "
               "with a Type column. See the note on this page for what the sheet needs.")
         return redirect("/training/sheet")
@@ -369,10 +538,12 @@ def upload():
     rules = learn(emails)
     con, marked = _con(), None
     if request.form.get("save"):
-        marked = save(con, rules, cancelled)
-    logger.info("bookkeeping sheet read: %d email row(s), %d cancelled order number(s)", len(emails), len(cancelled))
+        marked = save(con, rules, cancelled, orders)
+    logger.info("bookkeeping sheet read: %d email row(s), %d cancelled order number(s), %d order(s)", len(emails),
+                len(cancelled), len(orders))
     return render_template("training_sheet.html", have=_counts(con), min_seen=MIN_SEEN,
-                           report={"rows": rows[:300], "totals": totals, "rules": rules,
+                           compared=compare(con, orders) if orders else None,
+                           report={"rows": rows[:300], "totals": totals, "rules": rules, "orders": len(orders),
                                    "cancelled": len(cancelled), "saved": request.form.get("save"), "marked": marked})
 
 
@@ -392,7 +563,9 @@ def main(argv=None):
     p.add_argument("--db", default=None, help="database file (default: BotTrack's)")
     a = p.parse_args(argv)
     with open(a.sheet, "rb") as fh:
-        emails, cancelled = emails_and_cancels(read_file(fh.read(), a.sheet))
+        tabs = read_file(fh.read(), a.sheet)
+    emails, cancelled = emails_and_cancels(tabs)
+    orders = orders_of(tabs)
     rows, t = check(emails)
     print(f"{t['emails']} email rows; the sheet calls {t['cancels']} of them cancels.")
     print(f"BotTrack's cancel reader catches {t['cancels_caught']} of those, and calls {t['false_cancels']} "
@@ -404,9 +577,14 @@ def main(argv=None):
     rules = learn(emails)
     print(f"{len(rules)} subject rule(s) learned (seen {MIN_SEEN}+ times with one label); "
           f"{len(cancelled)} cancelled order number(s).")
+    from . import db
+    con = db.connect(a.db)
+    ensure(con)
+    c = compare(con, orders)
+    print(f"{c['sheet']} orders on the sheet: BotTrack has {c['found']}, {c['same_total']} with the same total, "
+          f"{c['other_total']} with another total, {len(c['missing'])} not found yet.")
     if a.save:
-        from . import db
-        print(f"{save(db.connect(a.db), rules, cancelled)} order(s) newly cancelled.")
+        print(f"{save(con, rules, cancelled, orders)} order(s) changed to match the sheet.")
 
 
 if __name__ == "__main__":

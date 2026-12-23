@@ -13,7 +13,8 @@ learns the subject lines each store uses for cancels, and cancels the orders you
 The file is read on this Mac and not kept; only the rules and the cancelled order numbers are saved here, and none of it is ever shared.</p>
 
 <div class="stats"><a class="card" href="#b-have">Subject rules saved <b>{{have.rules}}</b></a>
-<a class="card" href="#b-have">Cancelled order numbers saved <b>{{have.cancels}}</b></a></div>
+<a class="card" href="#b-have">Cancelled order numbers saved <b>{{have.cancels}}</b></a>
+<a class="card" href="#b-orders">Orders from the sheet <b>{{have.orders}}</b></a></div>
 
 <form class="panel bs" method="post" action="/training/sheet" enctype="multipart/form-data">
   <label style="display:grid;gap:6px;font-weight:600">Your sheet
@@ -25,9 +26,28 @@ The file is read on this Mac and not kept; only the rules and the cancelled orde
   <p class="muted small" style="margin:0">BotTrack uses a tab when its first row has a <b>Subject</b> column and a <b>Type</b> or <b>Kind</b> column
   (Placed, Cancel, Partial cancel, Refund, Shipped…), with <b>From</b>, <b>Order number</b> and <b>Body</b> when there are,
   or an <b>Order number</b> column with a <b>Type</b> column saying Full cancel or Partial cancel.
+  Every tab with an <b>Order number</b> and a <b>Total</b> column (with Store or Retailer, Items, Type, Status and Owner revision when there are)
+  is kept as your orders: their totals and cancels are taken as the truth when BotTrack reads their emails.
   A subject becomes a rule once {{min_seen}} or more emails from one store share it (numbers left out) with the same type.
   Partial cancels never cancel an order.</p>
 </form>
+
+{% if compared %}{% set c = compared %}
+<section class="panel bs" id="b-orders">
+<h3 style="margin:0">Your sheet's orders against BotTrack's</h3>
+<div class="stats"><a class="card" href="#b-orders">On the sheet <b>{{c.sheet}}</b></a>
+<a class="card" href="#b-orders">Found by BotTrack <b>{{c.found}}</b></a>
+<a class="card" href="#b-orders">Same total <b>{{c.same_total}}</b></a>
+<a class="card" href="#b-orders">Other total <b>{{c.other_total}}</b></a>
+<a class="card" href="#b-missing">Not found yet <b>{{c.missing|length}}</b></a></div>
+<p class="muted small" style="margin:0">When an email names one of these order numbers, BotTrack takes the sheet's total and cancel or refund
+instead of the AI's guess, and saved orders are set to match (prices and statuses you typed yourself stay).</p>
+{% if c.missing %}<details id="b-missing"><summary>Orders BotTrack hasn't found in your email yet</summary>
+{% for m in c.missing[:200] %}<div class="ln"><code>{{m.order_number}}</code><span class="pill">{{"$%.2f"|format(m.total) if m.total is not none else "no total"}}</span>
+<small class="muted">{{m.retailer or "store not on the sheet"}}</small></div>{% endfor %}
+{% if c.missing|length > 200 %}<p class="muted small">and {{c.missing|length - 200}} more</p>{% endif %}</details>{% endif %}
+</section>
+{% endif %}
 
 {% if report %}{% set t = report.totals %}
 <section class="panel bs" id="b-check">
@@ -50,6 +70,6 @@ The file is read on this Mac and not kept; only the rules and the cancelled orde
 {% endif %}
 
 <section class="panel" id="b-have"><h3 style="margin-top:0">Saved from your sheet</h3>
-<p class="muted small">{{have.rules}} subject rules and {{have.cancels}} cancelled order numbers. Orders cancelled because of the sheet say "your bookkeeping sheet" under Cancelled because.</p>
+<p class="muted small">{{have.rules}} subject rules, {{have.cancels}} cancelled order numbers and {{have.orders}} orders. Orders cancelled because of the sheet say "your bookkeeping sheet" under Cancelled because.</p>
 <form method="post" action="/training/sheet/forget"><button class="secondary" type="submit">Forget what the sheet taught</button></form></section>
 {% endblock %}

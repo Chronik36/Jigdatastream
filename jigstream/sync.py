@@ -227,13 +227,21 @@ def hand_answer(db, message_id):
 PRIVATE = ("kind", "items", "shipping_address", "shipping_name", "recipient_email", "account")
 
 
+class Book(dict):
+    """What your bookkeeping sheet taught: {(store domain, subject shape): label}, and in .orders every order it
+    keeps by number (booktrain.book_orders), with its real total and status."""
+    orders = {}
+
+
 def book_labels(db):
-    """{(store domain, subject shape): label} that your bookkeeping sheet taught (Training > Learn from a sheet):
-    "order", "shipped", "cancelled", "partial", "refunded" or "other"."""
+    """Book: the subject rules ("order", "shipped", "cancelled", "partial", "refunded" or "other") and the orders
+    your bookkeeping sheet taught (Training > Learn from a sheet)."""
     from . import booktrain
     booktrain.ensure(db)
-    return {(r["sender_domain"], r["shape"]): r["label"]
-            for r in db.execute("SELECT sender_domain, shape, label FROM book_rules")}
+    book = Book({(r["sender_domain"], r["shape"]): r["label"]
+                 for r in db.execute("SELECT sender_domain, shape, label FROM book_rules")})
+    book.orders = booktrain.book_orders(db)
+    return book
 
 
 def book_label(email, book):
@@ -324,6 +332,9 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
         counts["skipped"] += 1
         logger.info("skipped (food items only): %s | %s", email.sender, email.subject[:80])
         return
+    if not hand and getattr(book, "orders", None):  # the sheet knows this order: its total and status are the truth
+        from .booktrain import use_truth
+        result, _ = use_truth(dict(result), book.orders)
     if hand:  # your correction wins over what the model says now
         from .extract import normalize
         if hand.get("kind") != result.get("kind"):
