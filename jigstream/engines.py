@@ -169,19 +169,45 @@ def _same(answer, expected):
     return group(answer.get("shipping_status")) == group(expected.get("shipping_status"))
 
 
-def score(llm, examples):
-    """(correct, total, seconds per email, unreadable replies) for one model."""
-    right = bad = 0
+def email_from_prompt(ex):
+    """The email a training example was made from, rebuilt from its saved prompt (From/Subject/Date lines, a
+    blank line, then the email text), so it can go through the whole reader: rules, hints and checks."""
+    from .mail import Email
+    head, _, body = (ex.get("prompt") or "").partition("\n\n")
+    fields = dict(line.split(": ", 1) for line in head.splitlines() if ": " in line)
+    body = re.split(r"\n\n\((?:Botting-related words found|This comes from a selling platform|Look again)", body)[0]
+    return Email(ex.get("message_id") or f"example-{ex.get('id')}", fields.get("From", ex.get("sender") or ""),
+                 fields.get("Subject", ex.get("subject") or ""), fields.get("Date", ex.get("email_date") or ""), body)
+
+
+def score(llm, examples, full=True):
+    """(correct, total, seconds per email, unreadable replies, prices right of prices fixed by hand) for one
+    model. full reads each email the way a sync does (rules, rule hints, the second look when they disagree);
+    otherwise only the bare model is asked."""
+    from .extract import extract
+    right = bad = priced = prices_right = 0
     started = time.time()
     for ex in examples:
+        expected = json.loads(ex["corrected"])
         try:
-            answer = llm.chat_json(SYSTEM_PROMPT, ex["prompt"])
+            if full and (ex.get("prompt") or "").startswith("From: "):  # older examples may hold other text
+                answer = extract(llm, email_from_prompt(ex))
+                if answer.get("kind") == "botting_expense":
+                    answer = dict(answer, total=answer.get("amount"))
+            else:
+                answer = llm.chat_json(SYSTEM_PROMPT, ex["prompt"])
         except Exception:
             bad += 1
             continue
-        right += _same(answer, json.loads(ex["corrected"]))
+        right += _same(answer, expected)
+        if ex.get("status") == "price" and expected.get("total") is not None:  # a price you fixed by hand
+            priced += 1
+            try:
+                prices_right += abs(float(answer.get("total")) - float(expected["total"])) < 0.01
+            except (TypeError, ValueError):
+                pass
     n = len(examples)
-    return right, n, (time.time() - started) / max(n, 1), bad
+    return right, n, (time.time() - started) / max(n, 1), bad, (prices_right, priced)
 
 
 def compare(store, candidates, models_dir, current=None, limit=30, timeout=300):
@@ -207,11 +233,13 @@ def compare(store, candidates, models_dir, current=None, limit=30, timeout=300):
                 compare_state["progress"] = f"{name}: warming up"
                 score(llm, examples[:1])  # loads the model so its load time isn't counted
                 compare_state["progress"] = f"{name}: reading {len(examples)} labelled emails"
-                right, n, secs, bad = score(llm, examples)
+                right, n, secs, bad, (prices_right, priced) = score(llm, examples)
                 compare_state["results"].append({"engine": engine, "model": model, "right": right, "total": n,
                                                  "accuracy": round(100 * right / n), "seconds": round(secs, 1),
-                                                 "unreadable": bad})
-                logger.info("compare %s: %d/%d right, %.1fs per email", name, right, n, secs)
+                                                 "unreadable": bad, "prices_right": prices_right,
+                                                 "priced": priced})
+                logger.info("compare %s: %d/%d right, %d/%d hand-fixed prices right, %.1fs per email", name,
+                            right, n, prices_right, priced, secs)
             except Exception as e:
                 logger.exception("compare %s failed", name)
                 compare_state["results"].append({"engine": engine, "model": model, "error": str(e)})

@@ -8,7 +8,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from . import resale, sales
-from .extract import MONEY, extract, food_items_only, food_kind, looks_like_purchase, platforms_named, purchase_proof, resale_hits
+from .extract import (MONEY, botting_signals, cancel_signal, carrier_for, extract, find_tracking, food_items_only,
+                      food_kind, looks_like_purchase, platforms_named, purchase_proof, resale_hits)
 from .llm import LLMError, from_config as llm_for
 from .mail import bottrack_own, fetch_emails, newest_emails
 from . import packs
@@ -82,6 +83,115 @@ def ad_key(sender, subject):
     return ("ad", f"{name}|{domain}", re.sub(r"\s+", " ", (subject or "").strip().lower()))
 
 
+# Subjects of bills and renewals that may show no receipt wording ("Your plan renewed"): they still go to the model.
+BILLING = re.compile(r"\b(invoice|payment|paid|charged?|billing|bill|renew(al|ed)?|subscription|receipt|refund(ed)?|"
+                     r"payouts?|sold|sale)\b", re.I)
+# What a shipping notice says, newest step first. Only these are read without the model.
+SHIP_STEPS = (
+    ("delivered", re.compile(r"\b(has been|was|were|have been|got) delivered\b|\bdelivered:|^\W*delivered\b|"
+                             r"\b(your )?(order|package|items?|shipment) (is|are) delivered\b", re.I | re.M)),
+    ("out_for_delivery", re.compile(r"\bout for delivery\b", re.I)),
+    ("shipped", re.compile(r"\b(has|have) shipped\b|\b(is|are) on (its|their|the) way\b|\bshipped\b|"
+                           r"\bshipping confirmation\b|\bon the move\b", re.I)),
+)
+
+
+def one_off(email):
+    """No order number, tracking number or cancel in it: nothing that makes one copy differ from the next, so
+    the same store and subject read as "not relevant" once is the same ad again."""
+    from .extract import find_order_number
+    return not find_order_number(email) and not cancel_signal(email) \
+        and not find_tracking(f"{email.subject}\n{(email.body or '')[:20000]}")[0]
+
+
+def shipping_update(email, store):
+    """A shipping notice ("your order has shipped", "out for delivery", "delivered") with a tracking number, for
+    exactly one order you already have: what to save, without asking the model. The order's items and prices
+    stay as read from its confirmation. None for anything else (no tracking, a cancel or refund, an order not
+    seen yet, two orders named), which goes to the model as before."""
+    subject = email.subject or ""
+    if cancel_signal(email) or re.search(r"\b(refund|return|cancel|delay|exception|problem|unable)\w*", subject, re.I):
+        return None
+    status = next((step for step, pattern in SHIP_STEPS if pattern.search(subject)), None)
+    if not status:
+        return None
+    tracking, carrier = find_tracking(f"{subject}\n{(email.body or '')[:20000]}")
+    if not tracking:
+        return None
+    row = store.order_named_in(email)
+    if row is None:
+        return None
+    from .extract import find_tracking_url
+    return {"kind": "order", "retailer": row["retailer"], "order_number": row["order_number"], "order_date": None,
+            "items": [], "total": None, "currency": row["currency"], "shipping_address": None, "shipping_name": None,
+            "recipient_email": None, "tracking_number": tracking,
+            "tracking_url": find_tracking_url(email.body or "", tracking), "carrier": carrier or carrier_for(tracking),
+            "shipping_status": status, "estimated_delivery": None}
+
+
+def header_skip(store, quiet):
+    """For mail.fetch_emails: whether an email can be left undownloaded from its headers alone (BotTrack's own
+    mail, or a sender that only ever sends ads with no order wording in the subject). Emails you labelled by
+    hand are always downloaded. Runs on the download thread, so it reads nothing from the database itself."""
+    hand = {r[0] for r in store.db.execute(
+        "SELECT message_id FROM training_examples WHERE corrected IS NOT NULL AND message_id IS NOT NULL")}
+    hand |= {r[0] for r in store.db.execute("SELECT message_id FROM inbox_labels")}
+    quiet = set(quiet)  # a copy: the sync adds to its own while this thread reads
+
+    def skip(message_id, sender, subject):
+        if not message_id or message_id in hand:
+            return False
+        return bottrack_own(subject) or (sender_address(sender) in quiet and not TRANSACTIONAL.search(subject or "")
+                                         and not BILLING.search(subject or ""))
+    return skip
+
+
+def ahead(items, n=3):
+    """Run the generator `items` in the background, keeping up to n results ready, so the next email downloads
+    while the model reads this one. Errors come out where they happened; closing it stops the download."""
+    import queue
+    import threading
+    box, done, END = queue.Queue(maxsize=n), threading.Event(), object()
+
+    def work():
+        try:
+            for item in items:
+                while not done.is_set():
+                    try:
+                        box.put((item, None), timeout=0.5)
+                        break
+                    except queue.Full:
+                        continue
+                if done.is_set():
+                    break
+        except BaseException as e:  # handed to the reader
+            box.put((END, e))
+            return
+        finally:
+            if done.is_set():
+                items.close()
+        box.put((END, None))
+
+    thread = threading.Thread(target=work, daemon=True, name="email-download")
+    thread.start()
+    try:
+        while True:
+            item, error = box.get()
+            if item is END:
+                if error is not None:
+                    raise error
+                return
+            yield item
+    finally:
+        done.set()
+        while thread.is_alive():  # make room so the worker can see it should stop
+            try:
+                box.get_nowait()
+            except queue.Empty:
+                pass
+            thread.join(0.1)
+
+
 def hand_answer(db, message_id):
     """What you said this email is, when you corrected it (an Inbox label or a status fix), newest first. Read again
     after a fresh start, it's saved as you said, not as the AI guesses."""
@@ -128,12 +238,32 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
         counts["skipped"] += 1
         logger.info("skipped (%s order): %s | %s", food, email.sender, email.subject[:80])
         return
+    if not seller and not hand and not purchase_proof(email) and not botting_signals(email) \
+            and not BILLING.search(email.subject or ""):
+        # No order number, receipt, payment, tracking or cancel: an order read from it is thrown away as an ad
+        # anyway (extract), and nothing in it says botting tool or bill, so the model's 20-odd seconds buy nothing.
+        store.record_email(email, "skipped")
+        counts["skipped"] += 1
+        logger.debug("skipped (no proof of purchase): %s | %s", email.sender, email.subject[:80])
+        return
+    if not hand and not seller and (update := shipping_update(email, store)):  # news about an order you have
+        store.save(email, update)
+        counts["order"] += 1
+        logger.info("order shipping update without the model: %s | %s -> %s", email.sender, email.subject[:80],
+                    update["shipping_status"])
+        return update
     if hand and hand.get("kind") == "other":  # you said it isn't an order: no need to ask the model
         store.record_email(email, "other")
         counts["other"] += 1
         logger.debug("not an order (your label): %s | %s", email.sender, email.subject[:80])
         return hand
-    if quiet and not hand and not (resale_hits(email, words) and purchase_proof(email)) and (
+    if not hand and isinstance(quiet, set) and ("run", *ad_key(email.sender, email.subject)) in quiet \
+            and one_off(email):
+        store.record_email(email, "skipped")
+        counts["skipped"] += 1
+        logger.debug("skipped (the same ad was read earlier in this sync): %s | %s", email.sender, email.subject[:80])
+        return
+    if not hand and not (resale_hits(email, words) and purchase_proof(email)) and (
             (sender_address(email.sender) in quiet and not TRANSACTIONAL.search(email.subject or ""))
             or (ad_key(email.sender, email.subject) in quiet and not purchase_proof(email))):
         store.record_email(email, "skipped")
@@ -171,6 +301,10 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
             for k in ("shipping_status", "category", "platform", "sale_price", "fees", "payout"):
                 if hand.get(k) is not None:
                     result[k] = hand[k]
+    if result.get("kind") == "other" and not hand and isinstance(quiet, set) and one_off(email):
+        # The same ad again (one per Hide My Email alias) skips the model for the rest of this sync, not only
+        # from the next one on.
+        quiet.add(("run", *ad_key(email.sender, email.subject)))
     store.save(email, result)
     counts[result["kind"]] = counts.get(result["kind"], 0) + 1
     logger.info("%s in %.1fs: %s | %s -> %s", result["kind"], time.monotonic() - started, email.sender,
@@ -236,11 +370,18 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
             log(f"  {count} new emails to check")
 
         try:
-            for i, email in enumerate(fetch_emails(config, address, password, days, seen, on_total), 1):
+            emails = fetch_emails(config, address, password, days, seen, on_total,
+                                  skip_head=header_skip(store, quiet))
+            for i, email in enumerate(ahead(emails), 1):
                 if stop():
                     break
                 progress(f"Inbox {n} of {len(config.accounts)} ({address}): email {i} of {total['n']}")
                 if email.message_id in seen:
+                    continue
+                if email.header_only:  # its headers were enough: never downloaded
+                    store.record_email(email, "skipped")
+                    counts["skipped"] += 1
+                    seen.add(email.message_id)
                     continue
                 process(email, store, llm, config, counts, log, examples, platforms, quiet, words)
                 seen.add(email.message_id)

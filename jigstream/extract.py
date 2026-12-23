@@ -188,7 +188,7 @@ PROOF_WORDS = re.compile(
     r"payment (received|confirmed|successful|method|details)|paid (with|by|using)|charged to|card ending|"
     r"ending in \d{4}|change due|transaction (id|number|date)|auth(orization)? code|"
     r"(has|have|was|were) shipped|shipped (on|via|with)|(was|were|been) delivered|out for delivery|in transit|"
-    r"ready for pick ?up|(was|were|been) picked up|your (order|package|purchase|items?) (has|have|was|were)|"
+    r"ready for pick ?up|(was|were|been) picked up|your (order|package|purchase|items?)( from [^\n.]{1,60}?)? (has|have|was|were|is|are)\b|"
     r"we('ve| have) received your order|(items?|products?) (in|from) your order|cancel+ed|refund(ed)?)\b"
     r"|(order|confirmation|invoice|transaction)\s*#|\*{2,}\s?\d{4}\b|\bx{3,}\d{4}\b",
     re.I)
@@ -778,14 +778,62 @@ def resale_hits(email, resale):
     return hits(email, resale) if resale else []
 
 
+def rule_hints(rules):
+    """What the rules read from the email's own labelled lines, for the model to start from: an order number,
+    a total the summary adds up to, a tracking number. Empty when they found none of these."""
+    found = []
+    if rules.get("order_number"):
+        found.append(f"order number {rules['order_number']}")
+    if rules.get("total") is not None and rules.get("sum_ok"):
+        found.append(f"total {rules['total']:.2f} (the summary lines add up to it)")
+    if rules.get("tracking"):
+        found.append(f"tracking number {rules['tracking']}")
+    if not found:
+        return ""
+    return ("\n\n(Read from the email's labelled lines: " + "; ".join(found) + ". Use these unless the email "
+            "clearly shows otherwise.)")
+
+
+def _plain(value):
+    return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+
+
+def disagrees(raw, rules):
+    """[(field, what to check)] where the model's order answer contradicts what the rules read for sure: an
+    order number labelled as one, or a total the summary lines add up to."""
+    off = []
+    mine = _plain(raw.get("order_number"))
+    if mine and rules.get("order_number") and mine != _plain(rules["order_number"]) \
+            and mine not in _plain(rules["order_number"]) and _plain(rules["order_number"]) not in mine:
+        off.append(("order number", f"you said order number {raw['order_number']}, but the email labels "
+                                    f"{rules['order_number']} as the order number"))
+    total = _money(raw.get("total"))
+    if total is not None and rules.get("total") is not None and rules.get("sum_ok") \
+            and abs(total - rules["total"]) > 0.01:
+        off.append(("total", f"you said the total is {total:.2f}, but the email's summary lines add up to "
+                             f"{rules['total']:.2f}"))
+    return off
+
+
 def extract_raw(llm, email, max_body_chars=12000, examples=(), platforms=(), resale=(), hint=""):
     """(the model's raw JSON, the cleaned result). resale: your resale product words (resale.words), so a purchase
     of them from any store is an order, and a mixed receipt keeps only them. hint: shared lessons for this store."""
-    user = email_prompt(email, max_body_chars, platforms, resale) + (hint or "")
+    from . import rulefields
+    rules = rulefields.read(email)
+    user = email_prompt(email, max_body_chars, platforms, resale) + (hint or "") + rule_hints(rules)
 
     def ask(text):
         return llm.chat_json(SYSTEM_PROMPT, text, examples=examples, schema=REPLY_SCHEMA)
     raw = ask(user)
+    if raw.get("kind") == "order" and (off := disagrees(raw, rules)):
+        # The model and the email's own labelled lines don't match: one more look, told where, instead of
+        # quietly keeping one of them. normalize() still checks the second answer against the email.
+        logger.info("model and rules disagree on %s; asking again: %s", ", ".join(k for k, _ in off),
+                    email.subject[:80])
+        again = ask(user + "\n\n(Check again: " + "; ".join(text for _, text in off) + ". Answer from what the "
+                    "email itself shows.)")
+        if again.get("kind") == "order":
+            raw = again
     if raw.get("kind") == "order" and (platform := sale_signal(email, platforms)):
         return raw, normalize(as_sale(raw, platform), email)  # a "you sold it" read as a purchase
     result = normalize(raw, email)

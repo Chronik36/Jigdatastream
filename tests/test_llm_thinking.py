@@ -47,3 +47,13 @@ def test_engine_without_ollama_api_keeps_the_old_path(monkeypatch):
     except L.LLMError:
         pass
     assert "http://127.0.0.1:9/v1" not in L.LLMClient.native
+
+
+def test_ollama_engine_starts_on_its_own_api(monkeypatch):
+    from jigstream.config import Config
+    monkeypatch.setattr(L.LLMClient, "native", set())
+    c = L.from_config(Config(llm_base_url="http://127.0.0.1:9/v1", llm_model="qwen3-made-up:8b"))
+    assert c.base_url in L.LLMClient.native
+    monkeypatch.setattr(L.LLMClient, "native", set())
+    L.from_config(Config(llm_engine="mlx", llm_base_url="http://127.0.0.1:8/v1", llm_model="m"))
+    assert L.LLMClient.native == set()

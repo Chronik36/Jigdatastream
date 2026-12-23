@@ -124,7 +124,8 @@ class SyncTests(unittest.TestCase):
             "Weekly deals": {"kind": "other"},
         })
         counts = run_sync(Config(), store, emails=emails, llm=llm, log=lambda *a, **k: None)
-        self.assertEqual(counts, {"order": 3, "botting_expense": 1, "other": 1, "skipped": 1, "error": 0,
+        # "Weekly deals" shows a price but no order number, receipt or payment: skipped without the model.
+        self.assertEqual(counts, {"order": 3, "botting_expense": 1, "other": 0, "skipped": 2, "error": 0,
                                   "failed_inboxes": []})
 
         orders = store.orders()
@@ -217,7 +218,7 @@ class InboxTests(unittest.TestCase):
             "b@gmail.com": [mail("B receipt", sender="Whop <no-reply@whop.com>", account="b@gmail.com")],
         }
 
-        def fake_fetch(config, address, password, days, skip_ids, on_total):
+        def fake_fetch(config, address, password, days, skip_ids, on_total, skip_head=None):
             self.calls.append((address, days))
             if address == "bad@gmail.com":
                 raise RuntimeError("Gmail login failed for bad@gmail.com")
