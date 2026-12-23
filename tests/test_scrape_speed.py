@@ -175,6 +175,69 @@ def test_fetch_emails_reads_headers_first_and_skips_bodies():
     assert imap["i"].bodies == [b"2"]
 
 
+def test_a_big_mailbox_gives_its_first_email_without_reading_every_header_first():
+    """A whole-mailbox backfill of 100,000 emails used to read every header before the first email (half an hour
+    with the dashboard stuck); now headers come 100 at a time, and the steps before the first email are shown."""
+    n = 1000
+
+    class Imap:
+        def __init__(self, *a, **k):
+            self.header_fetches = 0
+
+        def login(self, a, p):
+            return "OK", []
+
+        def list(self):
+            return "OK", []
+
+        def select(self, folder, readonly=True):
+            self.spam = "Spam" in folder
+            return "OK", []
+
+        def uid(self, cmd, *args):
+            if cmd == "SEARCH":
+                return "OK", [b"" if self.spam else b" ".join(str(i).encode() for i in range(1, n + 1))]
+            uids, what = args
+            data = []
+            for u in uids.split(b","):
+                head = f"Message-ID: <m{u.decode()}@x>\r\nFrom: Shop <news@shop.example>\r\nSubject: Sale\r\n\r\n"
+                if "SUBJECT" in what:
+                    self.header_fetches += 1
+                data += [(b"%s (UID %s BODY[HEADER] {40}" % (u, u), head.encode()), b")"]
+            return "OK", data
+
+        def logout(self):
+            pass
+    imap, steps = {}, []
+    with mock.patch.object(M.imaplib, "IMAP4_SSL", lambda host, timeout=None: imap.setdefault("i", Imap())):
+        it = M.fetch_emails(Config(), "me@gmail.com", "pw", days=None, skip_head=lambda *a: True,
+                            on_step=steps.append)
+        first = next(it)
+        assert first.header_only
+        assert imap["i"].header_fetches == 100  # only the first 100, not all 1,000
+        assert any(s.startswith("Searching") for s in steps)
+        assert any("checked" in s for s in steps)
+        assert len([first] + list(it)) == n
+    assert imap["i"].header_fetches == n
+
+
+def test_sync_shows_what_its_doing_before_the_first_email(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_fetch(config, address, password, days, skip_ids, on_total, skip_head=None, on_step=None):
+        on_step("Finding new emails in [Gmail]/All Mail: 0 of 100,000 checked")
+        on_total(0)
+        return iter(())
+    monkeypatch.setattr(sync, "fetch_emails", fake_fetch)
+    config = Config()
+    config.accounts = [("me@gmail.com", "pw")]
+    sync.run_sync(config, Store(db.connect(str(tmp_path / "t.db"))), llm=Counting({}), log=lambda *a, **k: None,
+                  progress=seen.append)
+    assert seen[0].startswith("Inbox 1 of 1 (me@gmail.com): signing in")
+    assert "Inbox 1 of 1 (me@gmail.com): Finding new emails in [Gmail]/All Mail: 0 of 100,000 checked" in seen
+    assert "Inbox 1 of 1 (me@gmail.com): 0 new emails to check" in seen
+
+
 RECEIPT = """Thanks for your order!
 Order number: QZ-778899
 Plush Toy 1 $20.00

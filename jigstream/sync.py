@@ -364,18 +364,22 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
         span = "whole mailbox" if days is None else f"last {days} days"
         log(f"[{n}/{len(config.accounts)}] {address}: {span}")
         total = {"n": 0}
+        where = f"Inbox {n} of {len(config.accounts)} ({address})"
+        progress(f"{where}: signing in ({span})...")
 
-        def on_total(count, address=address):
+        def on_total(count, address=address, where=where):
             total["n"] = count
             log(f"  {count} new emails to check")
+            progress(f"{where}: {count:,} new emails to check")
 
         try:
             emails = fetch_emails(config, address, password, days, seen, on_total,
-                                  skip_head=header_skip(store, quiet))
+                                  skip_head=header_skip(store, quiet),
+                                  on_step=lambda text, where=where: progress(f"{where}: {text}"))
             for i, email in enumerate(ahead(emails), 1):
                 if stop():
                     break
-                progress(f"Inbox {n} of {len(config.accounts)} ({address}): email {i} of {total['n']}")
+                progress(f"{where}: email {i:,} of {total['n']:,}")
                 if email.message_id in seen:
                     continue
                 if email.header_only:  # its headers were enough: never downloaded

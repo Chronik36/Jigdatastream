@@ -218,7 +218,7 @@ class InboxTests(unittest.TestCase):
             "b@gmail.com": [mail("B receipt", sender="Whop <no-reply@whop.com>", account="b@gmail.com")],
         }
 
-        def fake_fetch(config, address, password, days, skip_ids, on_total, skip_head=None):
+        def fake_fetch(config, address, password, days, skip_ids, on_total, skip_head=None, on_step=None):
             self.calls.append((address, days))
             if address == "bad@gmail.com":
                 raise RuntimeError("Gmail login failed for bad@gmail.com")
