@@ -1,27 +1,29 @@
 {% extends "base.html" %}{% block body %}
 <style>
-.phead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}.phead h2{margin:0;flex:1}
 .cols{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px}
 .panel h3{margin:0 0 10px}.panel form{margin:0}.panel p{font-size:13px}
-.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}.tabs a{padding:5px 12px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted)}
-.tabs a.on{color:var(--accent);background:var(--accent-soft);border-color:rgba(94,196,214,.35)}
 .acct{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}.acct:last-child{border:0}
 .acct .grow{flex:1}.acct form{margin:0}.acct button{padding:3px 10px;font-size:12px}
-td{vertical-align:middle}.m{font-size:13px}.acts{display:flex;gap:4px;flex-wrap:wrap}.acts form{margin:0}.acts button{padding:4px 10px;font-size:12px}
+td{vertical-align:middle}.m{font-size:12.5px}.acts{display:flex;gap:4px;justify-content:flex-end}.acts form{margin:0}.acts button{padding:4px 12px;font-size:12px}
 .refund{color:var(--green)}
-dialog{width:min(640px,94vw)}
-dialog .db{padding:16px 22px;max-height:60vh;overflow:auto}dialog form{display:block;margin:0}
 @media (max-width:900px){.cols{grid-template-columns:1fr}}
 details.bankset{margin:0 0 14px}details.bankset>summary{cursor:pointer;font-weight:600;font-size:13px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
 details.bankset[open]>summary{margin-bottom:12px}
+.cbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 10px}.cbar input,.cbar select{margin:0}.cbar form{margin:0}
+.pt{display:block;font-size:12px;color:var(--muted)}.pt b{color:var(--text);font-weight:500}
+.bulk{display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--line-2);border-radius:12px;margin-bottom:10px;background:var(--surface)}
+.bulk.on{display:flex}.bulk form{margin:0;display:flex;gap:6px;flex-wrap:wrap}.bulk button{padding:4px 12px;font-size:12px}
+td.ck,th.ck{width:28px;padding-right:0}
+tr.tap{cursor:pointer}tr.tap:hover td{background:rgba(94,196,214,.04)}
+@media (max-width:700px){td.acc,th.acc{display:none}}
 </style>
-<div class="phead"><h2>Bank &amp; card charges</h2><a href="/expenses" class="muted">← Expenses</a></div>
+{% include "_expense_tabs.html" %}
 <div class="stats">
-<a class="card{{' on' if show == 'all'}}" href="/bank#charges">Charges <b>{{stats.charges}}</b></a>
-<a class="card ok{{' on' if show == 'orders'}}" href="/bank?show=orders#charges">Matched to orders <b>{{stats.orders}}</b></a>
-<a class="card ok{{' on' if show == 'receipts'}}" href="/bank?show=receipts#charges">Matched to receipts <b>{{stats.expenses}}</b></a>
-<a class="card{{' bad' if stats.unmatched}}{{' on' if show == 'unmatched'}}" href="/bank?show=unmatched#charges">Not matched <b>{{stats.unmatched}}</b></a>
-<a class="card" href="/bank#charges">Total spent <b>{{stats.spent|money}}</b></a></div>
+<a class="card{{' on' if show == 'all'}}" href="/bank#charges">Charges <b>{{stats.charges}}</b><small>{{stats.spent|money}} spent</small></a>
+<a class="card{{' bad' if stats.unmatched}}{{' on' if show == 'unmatched'}}" href="/bank?show=unmatched#charges">To sort <b>{{stats.unmatched}}</b><small>nothing explains them yet</small></a>
+<a class="card ok{{' on' if show == 'matched'}}" href="/bank?show=matched#charges">Matched <b>{{stats.orders + stats.expenses}}</b><small>{{stats.orders}} orders · {{stats.expenses}} receipts</small></a>
+<a class="card{{' on' if show == 'split'}}" href="/bank?show=split#charges">Split <b>{{stats.split}}</b><small>one charge, several things</small></a>
+</div>
 
 <details class="bankset"{{' open' if not accounts and not items}}><summary>Import statements, accounts and live bank sync <span class="muted">· {{accounts|length}} account{{'s' if accounts|length != 1}}{% if items %} · {{items|length}} linked bank{{'s' if items|length != 1}}{% endif %}</span></summary>
 <div class="cols">
@@ -56,34 +58,47 @@ instead of you downloading files. It takes about 10 minutes to set up.</p>
 <a href="/bank/plaid">Set up live sync →</a>{% endif %}</div>
 </div></details>
 
-<div class="phead" style="margin-top:8px" id="charges"><div class="tabs">{% if show in ("orders", "receipts") %}<a class="on" href="/bank?show={{show}}">Matched to {{show}}</a>{% endif %}{% for s in shows %}
-<a href="/bank?show={{s}}{{('&account=' ~ account) if account}}" class="{{'on' if show == s}}">{{s|title}}</a>{% endfor %}
+<div id="charges" class="xsub" style="margin-bottom:10px">{% for s in shows %}
+<a href="/bank?show={{s}}{{('&account=' ~ account) if account}}" class="{{'on' if show == s or (s == 'matched' and show in ('orders', 'receipts'))}}">{{show_labels[s]}}</a>{% endfor %}
 {% if account %}<a href="/bank?show={{show}}">All accounts ✕</a>{% endif %}</div>
-<input id="q" placeholder="Search description or store" size="30" style="margin:0">
-<form method="post" action="/bank/rematch" class="ghost" style="margin:0"><button>Match again</button></form>
+<div class="cbar"><input id="q" placeholder="Search description or store" size="30">
+<span class="grow" style="flex:1"></span>
+<details class="more"><summary>⋯</summary><div>
+<form method="post" action="/bank/rematch"><button class="ghost" title="Look for orders and receipts for every charge nobody decided on yet">Match again</button></form>
 <a id="export" class="btn ghost" href="/bank/export.csv?show={{show}}{{('&account=' ~ account) if account}}" download
  title="Download the transactions shown here (this tab, account and search) as a CSV file for Excel, Numbers or Google Sheets">Export CSV</a>
-{% if show != "all" or account %}<a class="muted m" href="/bank/export.csv" download title="Every imported and synced transaction, all accounts">Export everything</a>{% endif %}</div>
-<table><thead><tr><th>Date</th><th>Description</th><th>Account</th><th>Amount</th><th>Paid for</th><th></th></tr></thead><tbody>
-{% for t in rows %}<tr data-f="">
+{% if show != "all" or account %}<a class="muted m" href="/bank/export.csv" download title="Every imported and synced transaction, all accounts">Export everything</a>{% endif %}
+</div></details></div>
+
+<div class="bulk" id="bulk"><span id="bulkn" style="flex:1"></span>
+<form method="post" action="/bank/bulk" id="bulkform">
+<button name="action" value="ignore" class="ghost" title="Groceries, rent, a personal buy: leave it out of everything">Not business</button>
+<button name="action" value="auto" class="ghost" title="Forget what was decided and match them automatically again">Match automatically</button>
+<button name="action" value="remove" class="danger" data-confirm="Remove the ticked charges for good? They're left out of everything, and skipped if the same statement or bank sync sends them again.">Remove entirely</button>
+</form></div>
+
+<table><thead><tr><th class="ck"><input type="checkbox" id="all" aria-label="Tick every charge shown"></th><th>Date</th><th>Charge</th><th class="acc">Account</th><th class="num">Amount</th><th>What it was</th><th></th></tr></thead><tbody>
+{% for t in rows %}<tr data-f="" class="tap" data-id="{{t.id}}">
+<td class="ck"><input type="checkbox" name="ids" value="{{t.id}}" form="bulkform" aria-label="Tick"></td>
 <td>{{t.date}}{% if t.pending %} <span class="pill">pending</span>{% endif %}</td>
 <td><b>{{t.description}}</b>{% if t.category %}<div class="muted m">{{t.category}}</div>{% endif %}</td>
-<td class="muted m">{{t.account_name or ""}}</td>
-<td class="num{{' refund' if t.amount < 0}}">{{(-t.amount)|money(t.currency) if t.amount < 0 else t.amount|money(t.currency)}}{% if t.amount < 0 %}<div class="muted m">{% if t.book_guess in book_labels and t.match_how != "ignored" and not t.match_kind %}<a href="/books#b-deposits" title="A suggestion only: decide on the Books page">{{book_labels[t.book_guess]}}</a>{% else %}refund / payment{% endif %}</div>{% endif %}</td>
+<td class="muted m acc">{{t.account_name or ""}}</td>
+<td class="num{{' refund' if t.amount < 0}}">{{(-t.amount)|money(t.currency) if t.amount < 0 else t.amount|money(t.currency)}}{% if t.amount < 0 %}<div class="muted m">{% if t.book_guess in book_labels and t.match_how != "ignored" and not t.match_kind %}<a href="/books#b-deposits" title="A suggestion only: decide on the Books tab">{{book_labels[t.book_guess]}}</a>{% else %}money back{% endif %}</div>{% endif %}</td>
 <td class="m">{% if t.match_kind == "order" %}<a href="/orders#order-{{t.match_id}}">{{t.order_retailer}} {{t.order_number or ""}}</a>
 {% if t.order_status %}<span class="pill s-{{t.order_status}}">{{t.order_status|status_label}}</span>{% endif %}
-{% elif t.match_kind == "expense" %}<a href="/expenses">{{t.expense_vendor}}</a> <span class="muted">{{(t.expense_category or "")|replace("_", " ")}}</span>
-{% elif t.match_how == "ignored" %}<span class="muted">Ignored</span>{% elif t.amount > 0 %}<span class="muted">Not matched</span>{% endif %}
+{% elif t.match_kind == "expense" %}<a href="/expenses/ledger?open={{t.match_id}}">{{t.expense_vendor}}</a> <span class="muted">{{(t.expense_category or "")|replace("_", " ")}}</span>
+{% elif t.match_kind == "split" %}{% for p in parts.get(t.id, []) %}<span class="pt"><b>{{p.amount|money(t.currency)}}</b> {% if p.kind == "product" %}product{% if p.order_id %} · <a href="/orders#order-{{p.order_id}}">{{p.note or p.order_retailer or "order"}}</a>{% elif p.note %} · {{p.note}}{% endif %}{% elif p.kind == "personal" %}not business{% if p.note %} · {{p.note}}{% endif %}{% else %}{{(p.category or "other")|replace("_", " ")}}{% if p.expense_id %} · <a href="/expenses/ledger?open={{p.expense_id}}">{{p.note or p.expense_vendor or "expense"}}</a>{% elif p.note %} · {{p.note}}{% endif %}{% endif %}</span>{% endfor %}
+{% elif t.match_how == "ignored" %}<span class="muted">Not business</span>{% elif t.amount > 0 %}<span class="muted" style="color:var(--orange)">To sort</span>{% endif %}
 {% if t.match_how == "auto" %}<div class="muted m">matched automatically</div>{% endif %}</td>
-<td><div class="acts">
-{% if t.amount > 0 %}<button type="button" class="ghost" onclick="openMatch({{t.id}})">{{"Change" if t.match_kind else "Match"}}</button>{% endif %}
-{% if t.match_kind %}<form method="post" action="/bank/{{t.id}}/match"><input type="hidden" name="action" value="unmatch"><button class="ghost">Unmatch</button></form>
-{% elif t.match_how == "ignored" or t.match_how == "manual" %}<form method="post" action="/bank/{{t.id}}/match"><input type="hidden" name="action" value="auto"><button class="ghost">Auto-match</button></form>
-{% elif t.amount > 0 %}<form method="post" action="/bank/{{t.id}}/match"><input type="hidden" name="action" value="ignore"><button class="ghost" title="Not a purchase you track (groceries, rent...)">Ignore</button></form>{% endif %}
-</div></td></tr>
-{% else %}<tr><td colspan="6" class="muted">{{"No charges here." if stats.n else "No charges yet. Import a statement file above, or set up live sync."}}</td></tr>{% endfor %}
+<td><div class="acts">{% if t.amount > 0 %}<button type="button" class="{{'ghost' if t.match_kind or t.match_how == 'ignored'}}" onclick="openMatch({{t.id}})">{{"Change" if t.match_kind or t.match_how == "ignored" else "Sort"}}</button>{% endif %}</div></td></tr>
+{% else %}<tr><td colspan="7" class="muted">{{"No charges here." if stats.n else "No charges yet. Import a statement file above, or set up live sync."}}</td></tr>{% endfor %}
 </tbody></table>
 {% if rows|length >= 2000 %}<p class="muted">Showing the newest 2,000. Pick an account or a tab to narrow it down.</p>{% endif %}
+
+{% if removed %}<details class="bankset" id="removed" style="margin-top:18px"><summary>Removed for good <span class="muted">· {{removed|length}}</span></summary><div>
+<p class="muted m">Charges and email expenses you removed entirely. They stay out of every list, sync and import until you bring one back.</p>
+<table class="mini">{% for r in removed[:200] %}<tr><td>{{r.removed_at}}</td><td>{{"Charge" if r.kind == "charge" else "Expense email"}}</td><td>{{r.label}}</td>
+<td><form method="post" action="/financials/removed/back"><input type="hidden" name="kind" value="{{r.kind}}"><input type="hidden" name="key" value="{{r.key}}"><button class="ghost" style="padding:3px 10px;font-size:12px">Bring back</button></form></td></tr>{% endfor %}</table></div></details>{% endif %}
 
 {% include "_match_dialog.html" %}
 <script>
@@ -91,5 +106,16 @@ const q = document.getElementById('q'), exp = document.getElementById('export'),
 q.addEventListener('input', () => { const t = q.value.toLowerCase();
   exp.setAttribute('href', expBase + (q.value.trim() ? '&q=' + encodeURIComponent(q.value.trim()) : ''));
   document.querySelectorAll('tbody tr[data-f]').forEach(tr => tr.style.display = tr.textContent.toLowerCase().includes(t) ? '' : 'none'); });
+// Tick boxes: the bar above the table acts on the ticked charges.
+const boxes = () => Array.from(document.querySelectorAll('input[name=ids]'));
+function ticked() { const n = boxes().filter(b => b.checked).length;
+  document.getElementById('bulk').classList.toggle('on', n > 0);
+  document.getElementById('bulkn').textContent = n + ' charge' + (n === 1 ? '' : 's') + ' ticked'; }
+document.getElementById('all').addEventListener('change', e => { boxes().forEach(b => { if (b.closest('tr').style.display !== 'none') b.checked = e.target.checked; }); ticked(); });
+boxes().forEach(b => b.addEventListener('change', ticked));
+// Tap a row to sort it (links, boxes and buttons keep their own job).
+document.querySelectorAll('tr.tap').forEach(tr => tr.addEventListener('click', e => {
+  if (e.target.closest('a,button,input,label,form')) return;
+  const b = tr.querySelector('.acts button'); if (b) b.click(); }));
 </script>
 {% endblock %}

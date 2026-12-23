@@ -161,7 +161,7 @@ def test_mark_as_expense_or_not_from_the_ledger(con, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     client = create_app(str(tmp_path / "l.db")).test_client()
     page = client.get("/expenses/ledger").get_data(as_text=True)
-    assert "Mark as expense…" in page and "/not-expense" in page
+    assert "openMatch(" in page and "/not-expense" in page
     tx = con.execute("SELECT id FROM bank_transactions WHERE description = 'SQ *CAPSOLVER'").fetchone()[0]
     client.post(f"/bank/{tx}/match", data={"action": "expense", "vendor": "SQ *CAPSOLVER", "category": "captcha"})
     assert states(con)[("expense", "SQ *CAPSOLVER")] == "matched"

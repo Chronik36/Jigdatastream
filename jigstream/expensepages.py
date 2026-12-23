@@ -8,7 +8,7 @@ from datetime import date
 from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
 
 from . import download_type
-from . import bank, budget, db, inbox, ledger, recurring, sales
+from . import bank, budget, db, financials, inbox, ledger, recurring, sales
 from .config import Config
 from .llm import from_config as llm_for
 from .extract import BILLING_PERIODS, EXPENSE_CATEGORIES
@@ -56,6 +56,7 @@ def fill_amounts():
     return _back()
 
 
+@pages.get("/financials")
 @pages.get("/expenses")
 def overview():
     c = _con()
@@ -548,13 +549,20 @@ def not_expense(expense_id):
 
 @pages.post("/expenses/<int:expense_id>/delete")
 def expense_delete(expense_id):
+    """Remove an expense entirely: out of every list and total, and its email never makes it again. A charge that
+    paid for it goes back to unmatched, so it shows up as a charge to sort."""
+    e = financials.remove_expense(_con(), expense_id)
+    flash(f"Removed {(e or {}).get('vendor') or 'the expense'} for good." if e else "Already gone.")
+    return _back()
+
+
+@pages.post("/expenses/bulk-remove")
+def expense_bulk_remove():
     c = _con()
-    # A charge that paid for it goes back to unmatched, so it shows up as a charge with no receipt.
-    c.execute("UPDATE bank_transactions SET match_kind = NULL, match_id = NULL, match_how = NULL"
-              " WHERE match_kind = 'expense' AND match_id = ?", (expense_id,))
-    Store(c).delete_expense(expense_id)
-    logger.info("expense %s deleted", expense_id)
-    flash("Expense deleted.")
+    ids = [int(i) for i in request.form.getlist("ids") if i.isdigit()]
+    for expense_id in ids:
+        financials.remove_expense(c, expense_id)
+    flash(f"Removed {len(ids)} expense(s) for good." if ids else "Tick the expenses to remove first.")
     return _back()
 
 

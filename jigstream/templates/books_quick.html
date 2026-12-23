@@ -14,8 +14,8 @@
 .qa button.go{width:100%;justify-content:center;padding:14px;font-size:16px}
 .qa details summary{color:var(--muted);font-size:13px;cursor:pointer}
 </style>
+{% include "_expense_tabs.html" %}
 <div class="qa">
-<div class="phead"><h2>Quick add</h2><a href="/books" class="muted">Books</a></div>
 <div class="qtabs"><a href="/books/quick" class="{{'on' if mode != 'charge'}}">Cash sale</a><a href="/books/quick?mode=charge" class="{{'on' if mode == 'charge'}}">Charge</a></div>
 {% if mode != "charge" %}
 <form method="post" action="/books/quick/sale">
