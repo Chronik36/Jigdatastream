@@ -6,9 +6,14 @@ made from the charge), a product part is an order (one you pick, or a new one), 
 note. The charge itself is marked split (match_kind 'split'), so the automatic matching leaves it alone, and the
 orders and receipts its parts point at count as paid by it.
 
+What you decide about a charge is learned per store (charge_lessons): not business, a botting expense of some
+category, or split into the same parts. The next charge from that store gets it as a suggestion you apply with one
+tap. Bank data stays on this computer: lessons are never shared.
+
 "Remove entirely" deletes an expense or a bank charge and remembers it (money_removed), so a fresh start, a
 re-import of the same statement or the next bank sync doesn't bring it back.
 """
+import json
 import logging
 import sqlite3
 from datetime import date
@@ -23,6 +28,9 @@ CREATE TABLE IF NOT EXISTS bank_splits (
     order_id INTEGER, expense_id INTEGER, created INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS bank_splits_tx ON bank_splits (tx_id);
+CREATE TABLE IF NOT EXISTS charge_lessons (
+    store TEXT PRIMARY KEY, decision TEXT, detail TEXT, amount REAL, times INTEGER, example TEXT, updated_at TEXT
+);
 CREATE TABLE IF NOT EXISTS money_removed (
     kind TEXT, key TEXT, label TEXT, removed_at TEXT,
     PRIMARY KEY (kind, key)
@@ -272,3 +280,123 @@ def nearby(con, tx_id):
     out.sort(key=lambda o: (not o["named"], o["day"] or ""))
     return out[:40]
 
+
+# ---------- learning from what you decide ----------
+
+NOISE_WORDS = {"the", "and", "com", "www", "inc", "llc", "ltd", "store", "shop", "online", "order", "orders", "payment",
+               "purchase", "pos", "debit", "credit", "card", "usa", "sq", "tst", "pp", "paypal", "net", "bill", "recurring"}
+LESSON_LABELS = {"ignored": "Not business", "expense": "Botting expense", "split": "Split"}
+
+
+def store_key(description):
+    """The store in a statement line, the same for every charge from it: 'TARGET 00012345' and 'TARGET.COM' -> 'target',
+    'SQ *CAPSOLVER' -> 'capsolver', 'WHOP*NOTIFY' -> 'whop notify'."""
+    import re
+    words = [w for w in re.findall(r"[a-z]+", (description or "").lower()) if len(w) >= 3 and w not in NOISE_WORDS]
+    return " ".join(words[:2])
+
+
+def learn(con, tx_id, decision, detail=None):
+    """Remember what you decided for this charge's store. decision: 'ignored', 'expense' ({vendor, category}),
+    'split' ({parts}), or 'match' (matched to an order or receipt: nothing to suggest next time)."""
+    ensure(con)
+    t = con.execute("SELECT description, amount FROM bank_transactions WHERE id = ?", (tx_id,)).fetchone()
+    key = store_key(t["description"]) if t else ""
+    if not key:
+        return None
+    text = json.dumps(detail or {}, sort_keys=True)
+    was = con.execute("SELECT decision, detail, times FROM charge_lessons WHERE store = ?", (key,)).fetchone()
+    times = (was["times"] or 0) + 1 if was and was["decision"] == decision and was["detail"] == text else 1
+    con.execute("INSERT OR REPLACE INTO charge_lessons VALUES (?,?,?,?,?,?,?)",
+                (key, decision, text, t["amount"], times, (t["description"] or "")[:80], date.today().isoformat()))
+    con.commit()
+    return key
+
+
+def _split_detail(saved):
+    return {"parts": [{"kind": p["kind"], "category": p["category"], "note": p["note"], "amount": p["amount"]}
+                      for p in saved]}
+
+
+def lessons(con):
+    ensure(con)
+    out = []
+    for r in con.execute("SELECT * FROM charge_lessons WHERE decision != 'match' ORDER BY updated_at DESC, store"):
+        r = dict(r)
+        r["detail"] = json.loads(r["detail"] or "{}")
+        r["label"] = describe(r)
+        out.append(r)
+    return out
+
+
+def describe(lesson):
+    d = lesson["detail"]
+    if lesson["decision"] == "expense":
+        return f"{(d.get('category') or 'other').replace('_', ' ').capitalize()} expense"
+    if lesson["decision"] == "split":
+        return "Split: " + ", ".join(
+            {"product": "product", "personal": "not business"}.get(p["kind"], (p.get("category") or "other").replace("_", " "))
+            + (f" ({p['note']})" if p.get("note") else "") for p in d.get("parts", []))
+    return LESSON_LABELS.get(lesson["decision"], lesson["decision"])
+
+
+def forget(con, store):
+    ensure(con)
+    con.execute("DELETE FROM charge_lessons WHERE store = ?", (store,))
+    con.commit()
+
+
+def suggestions(con, rows):
+    """{tx_id: lesson} for charges nobody decided on yet whose store you sorted before."""
+    ensure(con)
+    known = {r["store"]: r for r in lessons(con)}
+    out = {}
+    if not known:
+        return out
+    for t in rows:
+        if t.get("match_kind") or t.get("match_how") == "ignored" or (t.get("amount") or 0) <= 0:
+            continue
+        lesson = known.get(store_key(t.get("description")))
+        if lesson:
+            out[t["id"]] = lesson
+    return out
+
+
+def _scaled(parts, amount, was):
+    """The split you made before, for a charge of this amount: the same amounts when the charge is the same,
+    otherwise the same shares of it (the last part takes the cents left over)."""
+    total = _cents(amount)
+    if was and _cents(was) == total:
+        return [dict(p) for p in parts]
+    whole = sum(_cents(p["amount"]) for p in parts) or 1
+    out, used = [], 0
+    for i, p in enumerate(parts):
+        c = total - used if i == len(parts) - 1 else round(total * _cents(p["amount"]) / whole)
+        used += c
+        out.append(dict(p, amount=c / 100))
+    return out
+
+
+def apply_lesson(con, tx_id):
+    """Do for this charge what you did last time for its store. Returns the lesson used, or None."""
+    from . import bank
+    t = con.execute("SELECT * FROM bank_transactions WHERE id = ?", (tx_id,)).fetchone()
+    if not t or t["match_kind"] or t["match_how"] == "ignored":
+        return None
+    lesson = suggestions(con, [dict(t)]).get(tx_id)
+    if not lesson:
+        return None
+    d = lesson["detail"]
+    if lesson["decision"] == "ignored":
+        bank.set_match(con, tx_id, None, how="ignored")
+    elif lesson["decision"] == "expense":
+        bank.add_as_expense(con, tx_id, d.get("vendor") or _store_name(t["description"]), d.get("category") or "other")
+    elif lesson["decision"] == "split":
+        split(con, tx_id, _scaled(d.get("parts") or [], t["amount"], lesson["amount"]))
+    else:
+        return None
+    con.execute("UPDATE charge_lessons SET times = times + 1, updated_at = ? WHERE store = ?",
+                (date.today().isoformat(), lesson["store"]))
+    con.commit()
+    logger.info("bank charge %s sorted like before (%s)", tx_id, lesson["decision"])
+    return lesson

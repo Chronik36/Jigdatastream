@@ -107,3 +107,45 @@ def test_financials_pages(con, tmp_path, monkeypatch):
     assert j["match_kind"] == "split" and len(j["parts"]) == 2
     client.post("/bank/bulk", data={"ids": [str(tx(con, "TRADER JOES #123")["id"])], "action": "remove"})
     assert tx(con, "TRADER JOES #123") is None
+
+
+def test_store_key():
+    assert financials.store_key("TARGET 00012345") == financials.store_key("TARGET.COM") == "target"
+    assert financials.store_key("SQ *CAPSOLVER") == "capsolver"
+    assert financials.store_key("WHOP*NOTIFY") == "whop notify"
+
+
+def test_learns_what_you_decide_and_suggests_it(con, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    client = create_app(str(tmp_path / "f.db")).test_client()
+    joes, target = tx(con, "TRADER JOES #123"), tx(con, "TARGET 00012345")
+    client.post(f"/bank/{joes['id']}/match", data={"action": "ignore"})
+    client.post(f"/bank/{target['id']}/split", json={"parts": [
+        {"amount": 60, "kind": "product", "note": "Cards"}, {"amount": 40, "kind": "personal", "note": "Snacks"}]})
+    rows = ("Date,Description,Amount\n12/01/2026,TRADER JOES #456,30.00\n12/02/2026,TARGET.COM,50.00\n"
+            "12/03/2026,TARGET 00099999,100.00\n")
+    bank.import_file(con, "card2.csv", rows.encode(), "Test Card", "positive")
+    page = client.get("/bank?show=unmatched").get_data(as_text=True)
+    assert "Last time: Not business" in page and "Last time: Split" in page and "look like ones you sorted before" in page
+    client.post("/bank/like-before/all")
+    assert tx(con, "TRADER JOES #456")["match_how"] == "ignored"
+    half = financials.parts(con, tx(con, "TARGET.COM")["id"])
+    assert [(p["kind"], p["amount"], p["note"]) for p in half] == [("product", 30, "Cards"), ("personal", 20, "Snacks")]
+    same = financials.parts(con, tx(con, "TARGET 00099999")["id"])
+    assert [p["amount"] for p in same] == [60, 40]
+    # a hand match means "nothing to suggest" for that store, and Forget drops a store
+    assert {l["store"] for l in financials.lessons(con)} == {"trader joes", "target"}
+    proxy = tx(con, "IPROYAL PROXIES")
+    expense_id = proxy["match_id"]
+    client.post(f"/bank/{proxy['id']}/match", data={"action": "ignore"})
+    assert "iproyal proxies" in {l["store"] for l in financials.lessons(con)}
+    client.post(f"/bank/{proxy['id']}/match", data={"action": "match", "target": f"expense:{expense_id}"})
+    assert "iproyal proxies" not in {l["store"] for l in financials.lessons(con)}
+    client.post("/financials/learned/forget", data={"store": "target"})
+    assert {l["store"] for l in financials.lessons(con)} == {"trader joes"}
+
+
+def test_scaled_split_keeps_every_cent():
+    parts = [{"kind": "product", "amount": 33.33}, {"kind": "personal", "amount": 66.67}]
+    out = financials._scaled(parts, 10.01, 100)
+    assert round(sum(p["amount"] for p in out), 2) == 10.01

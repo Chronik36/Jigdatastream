@@ -82,8 +82,10 @@ def bank_page():
     account = request.args.get("account", type=int)
     rows = bank.transactions(c, show, account)
     parts = financials.parts_for(c, [t["id"] for t in rows if t["match_kind"] == "split"])
+    learned = financials.lessons(c)
     return render_template("bank.html", rows=rows, parts=parts, stats=bank.stats(c), show=show, tab="charges",
-                           shows=SHOW, show_labels=SHOW_LABELS, account=account, removed=financials.removed(c), accounts=bank.accounts(c), plaid=plaid.settings(c),
+                           shows=SHOW, show_labels=SHOW_LABELS, account=account, removed=financials.removed(c),
+                           learned=learned, hints=financials.suggestions(c, rows) if learned else {}, accounts=bank.accounts(c), plaid=plaid.settings(c),
                            items=plaid.items(c), plaid_state=plaid.state, categories=EXPENSE_CATEGORIES, book_labels=books.GUESS_LABELS)
 
 
@@ -166,6 +168,7 @@ def bank_split(tx_id):
         saved = financials.split(c, tx_id, body.get("parts") or [])
     except financials.SplitProblem as e:
         return jsonify({"error": str(e)}), 400
+    financials.learn(c, tx_id, "split", financials._split_detail(saved))
     bank.auto_match(c)
     flash(f"Split into {len(saved)} parts.")
     return jsonify({"ok": True, "parts": len(saved)})
@@ -199,6 +202,7 @@ def bank_bulk():
     for tx_id in ids:
         if action == "ignore":
             bank.set_match(c, tx_id, None, how="ignored")
+            financials.learn(c, tx_id, "ignored")
         elif action == "auto":
             financials.unsplit(c, tx_id, commit=False)
             c.execute("UPDATE bank_transactions SET match_kind = NULL, match_id = NULL, match_how = NULL WHERE id = ?",
@@ -212,6 +216,44 @@ def bank_bulk():
         flash(f"{len(ids)} charge(s): " + {"ignore": "marked not business.", "auto": "matching automatically again.",
                                            "remove": "removed for good."}[action])
         logger.info("bank bulk %s on %s charge(s)", action, len(ids))
+    return _back()
+
+
+@pages.post("/bank/<int:tx_id>/like-before")
+def bank_like_before(tx_id):
+    """Sort this charge the way you sorted its store last time."""
+    c = _con()
+    try:
+        lesson = financials.apply_lesson(c, tx_id)
+    except financials.SplitProblem as e:
+        flash(str(e))
+        return _back()
+    if lesson:
+        flash(f"Sorted like before: {lesson['label']}.")
+    return _back()
+
+
+@pages.post("/bank/like-before/all")
+def bank_like_before_all():
+    """Every charge waiting to be sorted whose store you sorted before, sorted the same way."""
+    c = _con()
+    rows = bank.transactions(c, "unmatched", limit=None)
+    done = 0
+    for tx_id in financials.suggestions(c, rows):
+        try:
+            done += bool(financials.apply_lesson(c, tx_id))
+        except financials.SplitProblem:
+            continue
+    bank.auto_match(c)
+    flash(f"Sorted {done} charge(s) the way you did before." if done else "Nothing to sort like before.")
+    logger.info("bank: %s charge(s) sorted like before", done)
+    return _back()
+
+
+@pages.post("/financials/learned/forget")
+def learned_forget():
+    financials.forget(_con(), request.form.get("store", ""))
+    flash("Forgotten. Charges from that store won't get a suggestion until you sort one again.")
     return _back()
 
 
@@ -234,17 +276,21 @@ def bank_match(tx_id):
         kind, _, target = request.form.get("target", "").partition(":")
         if kind in ("order", "expense") and target.isdigit():
             bank.set_match(c, tx_id, kind, int(target))
+            financials.learn(c, tx_id, "match")  # matched: nothing to suggest for this store next time
             logger.info("bank charge %s matched to %s %s by hand", tx_id, kind, target)
     elif action == "unmatch":
         bank.set_match(c, tx_id, None)
     elif action == "ignore":
         bank.set_match(c, tx_id, None, how="ignored")
+        financials.learn(c, tx_id, "ignored")
     elif action == "auto":
         bank.reset_match(c, tx_id)
     elif action == "expense":
         category = request.form.get("category")
-        bank.add_as_expense(c, tx_id, request.form.get("vendor", "").strip(),
-                            category if category in EXPENSE_CATEGORIES else "other")
+        category = category if category in EXPENSE_CATEGORIES else "other"
+        vendor = request.form.get("vendor", "").strip()
+        bank.add_as_expense(c, tx_id, vendor, category)
+        financials.learn(c, tx_id, "expense", {"vendor": vendor, "category": category})
         flash("Added to your botting expenses.")
     return _back()
 

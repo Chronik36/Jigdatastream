@@ -14,6 +14,9 @@ details.bankset[open]>summary{margin-bottom:12px}
 .bulk{display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--line-2);border-radius:12px;margin-bottom:10px;background:var(--surface)}
 .bulk.on{display:flex}.bulk form{margin:0;display:flex;gap:6px;flex-wrap:wrap}.bulk button{padding:4px 12px;font-size:12px}
 td.ck,th.ck{width:28px;padding-right:0}
+form.hint{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0 0}form.hint button{padding:2px 10px;font-size:12px}
+.learnbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1px dashed var(--line-2);border-radius:12px;margin:0 0 10px;background:linear-gradient(90deg,rgba(94,196,214,.08),transparent);font-size:13px}
+.learnbar button{padding:5px 12px;font-size:12.5px}
 tr.tap{cursor:pointer}tr.tap:hover td{background:rgba(94,196,214,.04)}
 @media (max-width:700px){td.acc,th.acc{display:none}}
 </style>
@@ -70,6 +73,8 @@ instead of you downloading files. It takes about 10 minutes to set up.</p>
 {% if show != "all" or account %}<a class="muted m" href="/bank/export.csv" download title="Every imported and synced transaction, all accounts">Export everything</a>{% endif %}
 </div></details></div>
 
+{% if hints %}<form method="post" action="/bank/like-before/all" class="learnbar"><span style="flex:1">{{hints|length}} charge{{'s' if hints|length != 1}} here look like ones you sorted before.</span>
+<button data-confirm="Sort {{hints|length}} charge(s) the way you sorted their store last time? Undo puts them back.">Sort them like before</button></form>{% endif %}
 <div class="bulk" id="bulk"><span id="bulkn" style="flex:1"></span>
 <form method="post" action="/bank/bulk" id="bulkform">
 <button name="action" value="ignore" class="ghost" title="Groceries, rent, a personal buy: leave it out of everything">Not business</button>
@@ -88,7 +93,8 @@ instead of you downloading files. It takes about 10 minutes to set up.</p>
 {% if t.order_status %}<span class="pill s-{{t.order_status}}">{{t.order_status|status_label}}</span>{% endif %}
 {% elif t.match_kind == "expense" %}<a href="/expenses/ledger?open={{t.match_id}}">{{t.expense_vendor}}</a> <span class="muted">{{(t.expense_category or "")|replace("_", " ")}}</span>
 {% elif t.match_kind == "split" %}{% for p in parts.get(t.id, []) %}<span class="pt"><b>{{p.amount|money(t.currency)}}</b> {% if p.kind == "product" %}product{% if p.order_id %} · <a href="/orders#order-{{p.order_id}}">{{p.note or p.order_retailer or "order"}}</a>{% elif p.note %} · {{p.note}}{% endif %}{% elif p.kind == "personal" %}not business{% if p.note %} · {{p.note}}{% endif %}{% else %}{{(p.category or "other")|replace("_", " ")}}{% if p.expense_id %} · <a href="/expenses/ledger?open={{p.expense_id}}">{{p.note or p.expense_vendor or "expense"}}</a>{% elif p.note %} · {{p.note}}{% endif %}{% endif %}</span>{% endfor %}
-{% elif t.match_how == "ignored" %}<span class="muted">Not business</span>{% elif t.amount > 0 %}<span class="muted" style="color:var(--orange)">To sort</span>{% endif %}
+{% elif t.match_how == "ignored" %}<span class="muted">Not business</span>{% elif t.amount > 0 %}<span class="muted" style="color:var(--orange)">To sort</span>
+{% if hints.get(t.id) %}<form method="post" action="/bank/{{t.id}}/like-before" class="hint"><span class="muted">Last time: {{hints[t.id].label}}</span> <button class="ghost" title="Sort it the way you sorted {{hints[t.id].example}}">Use it</button></form>{% endif %}{% endif %}
 {% if t.match_how == "auto" %}<div class="muted m">matched automatically</div>{% endif %}</td>
 <td><div class="acts">{% if t.amount > 0 %}<button type="button" class="{{'ghost' if t.match_kind or t.match_how == 'ignored'}}" onclick="openMatch({{t.id}})">{{"Change" if t.match_kind or t.match_how == "ignored" else "Sort"}}</button>{% endif %}</div></td></tr>
 {% else %}<tr><td colspan="7" class="muted">{{"No charges here." if stats.n else "No charges yet. Import a statement file above, or set up live sync."}}</td></tr>{% endfor %}
@@ -99,6 +105,11 @@ instead of you downloading files. It takes about 10 minutes to set up.</p>
 <p class="muted m">Charges and email expenses you removed entirely. They stay out of every list, sync and import until you bring one back.</p>
 <table class="mini">{% for r in removed[:200] %}<tr><td>{{r.removed_at}}</td><td>{{"Charge" if r.kind == "charge" else "Expense email"}}</td><td>{{r.label}}</td>
 <td><form method="post" action="/financials/removed/back"><input type="hidden" name="kind" value="{{r.kind}}"><input type="hidden" name="key" value="{{r.key}}"><button class="ghost" style="padding:3px 10px;font-size:12px">Bring back</button></form></td></tr>{% endfor %}</table></div></details>{% endif %}
+
+{% if learned %}<details class="bankset" id="learned" style="margin-top:12px"><summary>Learned from you <span class="muted">· {{learned|length}} store{{'s' if learned|length != 1}}</span></summary><div>
+<p class="muted m">How you sorted each store's charges. The next charge from that store gets it as a suggestion; nothing is done without your tap. Stays on this computer.</p>
+<table class="mini">{% for l in learned[:300] %}<tr><td><b>{{l.store}}</b><div class="muted m">{{l.example}}</div></td><td>{{l.label}}</td><td class="muted m">{{l.times}}×</td>
+<td><form method="post" action="/financials/learned/forget"><input type="hidden" name="store" value="{{l.store}}"><button class="ghost" style="padding:3px 10px;font-size:12px">Forget</button></form></td></tr>{% endfor %}</table></div></details>{% endif %}
 
 {% include "_match_dialog.html" %}
 <script>
