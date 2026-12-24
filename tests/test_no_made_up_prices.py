@@ -244,9 +244,11 @@ def test_score_reads_the_sheets_own_emails_against_its_orders():
     assert s["fields"]["status"] == [2, 2]
 
 
-def test_sheet_page_shows_how_the_rules_read_the_sheets_emails(tmp_path):
+def test_sheet_page_shows_how_the_rules_read_the_sheets_emails(tmp_path, monkeypatch):
     import io
 
+    from jigstream import accountkeys
+    monkeypatch.setattr(accountkeys, "is_owner", lambda: True)
     from jigstream.app import create_app
     from tests.test_booktrain import xlsx_bytes
     tabs = {"Retailer Orders": SHEET["Retailer Orders"], "Target Raw Emails": [

@@ -40,6 +40,30 @@ from flask import Blueprint, current_app, flash, redirect, render_template, requ
 logger = logging.getLogger("jigstream.booktrain")
 bp = Blueprint("booktrain", __name__)
 
+
+def offered(con=None):
+    """Learn from a sheet is for the owner's own copy (it reads one person's bookkeeping): shown where this copy
+    holds the owner's signing key, or already has something a sheet taught. Everyone else gets the built-in store
+    templates (mailrules) instead, with nothing to load."""
+    from . import accountkeys
+    if accountkeys.is_owner():
+        return True
+    try:
+        if con is None:
+            from . import db
+            con = db.connect(current_app.config.get("DB_PATH"))
+        ensure(con)
+        return any(con.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()
+                   for t in ("book_rules", "book_cancels", "book_orders", "book_senders"))
+    except Exception:
+        return False
+
+
+@bp.before_request
+def _owner_only():
+    if not offered():
+        return redirect("/training")
+
 MIN_SEEN = 3  # emails with the same subject shape from one store before it becomes a rule
 MAX_BYTES = 60 * 1024 * 1024
 SOURCE = "your bookkeeping sheet"

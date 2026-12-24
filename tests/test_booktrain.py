@@ -127,8 +127,10 @@ def test_saved_sheet_cancels_orders(tmp_path):
     assert booktrain.cancelled_numbers(store.db) == set()
 
 
-def test_page_reads_upload_without_saving(tmp_path):
+def test_page_reads_upload_without_saving(tmp_path, monkeypatch):
+    from jigstream import accountkeys
     from jigstream.app import create_app
+    monkeypatch.setattr(accountkeys, "is_owner", lambda: True)
     c = create_app(str(tmp_path / "t.db")).test_client()
     assert c.get("/training/sheet").status_code == 200
     r = c.post("/training/sheet", data={"sheet": (io.BytesIO(xlsx_bytes({"Raw": sheet_rows()})), "book.xlsx")},

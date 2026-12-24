@@ -295,10 +295,15 @@ def book_labels(db):
 
 
 def book_label(email, book):
-    if not book:
-        return None
-    from .booktrain import domain, shape
-    return book.get((domain(email.sender), shape(email.subject)))
+    """What emails like this one are: your bookkeeping sheet's rule for its store and subject when it taught
+    one, else the built-in store templates (mailrules), else None."""
+    from . import mailrules
+    if book:
+        from .booktrain import domain, shape
+        mine = book.get((domain(email.sender), shape(email.subject)))
+        if mine:
+            return mine
+    return mailrules.label(email)
 
 
 def process(email, store, llm, config, counts, log, examples=(), platforms=(), quiet=(), words=(), book=None):
