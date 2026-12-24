@@ -58,7 +58,7 @@ class ExtractTests(unittest.TestCase):
         e = mail("Shipped", body="Your UPS tracking 1Z999AA10123456784")
         r = normalize({"kind": "order", "retailer": "Nike", "order_number": "C001", "total": "$1,210.50",
                        "shipping_status": "bogus", "order_date": "10/01/2026"}, e)
-        self.assertEqual(r["total"], 1210.5)
+        self.assertIsNone(r["total"])  # the email shows no price: none is made up
         self.assertEqual(r["tracking_number"], "1Z999AA10123456784")
         self.assertEqual(r["carrier"], "UPS")
         self.assertEqual(r["shipping_status"], "shipped")
@@ -218,7 +218,7 @@ class InboxTests(unittest.TestCase):
             "b@gmail.com": [mail("B receipt", sender="Whop <no-reply@whop.com>", account="b@gmail.com")],
         }
 
-        def fake_fetch(config, address, password, days, skip_ids, on_total, skip_head=None):
+        def fake_fetch(config, address, password, days, skip_ids, on_total, skip_head=None, on_step=None):
             self.calls.append((address, days))
             if address == "bad@gmail.com":
                 raise RuntimeError("Gmail login failed for bad@gmail.com")

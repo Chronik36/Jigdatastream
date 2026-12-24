@@ -28,7 +28,7 @@ def test_a_total_the_email_never_shows_is_read_again():
     r = normalize({"kind": "order", "retailer": "Amazon", "total": 999, "items": [{"name": "ETB", "price": 4500}]}, e)
     assert r["total"] == 45.0 and r["items"][0]["price"] == 45.0
     shipped = mail("<b>", "Shipped", "<p>Your package is on the way</p>")
-    assert normalize({"kind": "order", "retailer": "Amazon", "total": 4500}, shipped)["total"] == 4500  # nothing to check against
+    assert normalize({"kind": "order", "retailer": "Amazon", "total": 4500}, shipped)["total"] is None  # never made up
 
 
 def _store(tmp_path):

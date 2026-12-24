@@ -293,11 +293,12 @@ def botting_signals(email):
 TOTAL_LINE = re.compile(r"(amount (paid|charged|due)|total( paid| charged| due| amount)?|grand total|order total|"
                         r"you paid|payment amount|charged|paid)\b", re.I)
 MONEY_VALUE = re.compile(r"(?:(?:US|CA|A)?[$\u00a3\u20ac]\s?(\d[\d,]*(?:\.\d{1,2})?)|"
-                         r"\b(\d[\d,]*(?:[.,]\d{2})?)\s?(?:USD|EUR|GBP|CAD|[$\u00a3\u20ac])(?![\w\d])|"
+                         r"(?<![\d.,])(\d[\d,]*(?:\.\d+|,\d{2})?)\s?(?:USD|EUR|GBP|CAD|[$\u00a3\u20ac])(?![\w\d])|"
                          r"\b(?:USD|EUR|GBP|CAD)\s?(\d[\d,]*(?:\.\d{1,2})?))")
 
 NOT_A_CHARGE = re.compile(r"\b(reminder|past due|overdue|unpaid|due (soon|on|date)|upcoming (payment|invoice|renewal)|"
-                          r"will (renew|be charged)|payment failed|failed payment)\b", re.I)
+                          r"will (renew|be charged|expire)|payment failed|failed payment|expires? (in|soon|on|today|tomorrow)|"
+                          r"expiring|about to expire|has expired)\b", re.I)
 PAID_WORDS = re.compile(r"\b(receipt|paid|payment (received|successful|confirmed)|thank you for your (payment|purchase|order))\b", re.I)
 
 
@@ -305,12 +306,14 @@ def _amount_of(m):
     raw = next(g for g in m.groups() if g)
     if re.fullmatch(r"\d{1,3}(\.\d{3})*,\d{2}|\d+,\d{2}", raw):  # 110,00 or 1.234,50 (European)
         raw = raw.replace(".", "").replace(",", ".")
-    return float(raw.replace(",", ""))
+    return round(float(raw.replace(",", "")), 2)  # Amazon writes "41.9 USD" and "122.39999999999999 USD"
 
 
-def find_total(text):
+def find_total(text, guess=True):
     """The amount paid, read straight from the email when the model didn't give one: the money on or
-    just after a Total / Amount paid line (the last such line wins, as subtotals come first)."""
+    just after a Total / Amount paid line (the last such line wins, as subtotals come first). guess=False
+    leaves out the guess from an email with no such line (its only price, or the price it repeats), which a
+    shipping or delivery notice must never get: its one price is an item's, not what you paid."""
     # Receipt HTML is nested tables; their empty cells leave "| |" lines that would hide the amount
     # sitting a few rows under its label.
     lines = [l.strip(" |") for l in (text or "").splitlines()]
@@ -324,7 +327,7 @@ def find_total(text):
             if m:
                 found = _amount_of(m)
                 break
-    if found is None:
+    if found is None and guess:
         amounts = [_amount_of(m) for m in MONEY_VALUE.finditer(text or "")]
         amounts = [a for a in amounts if a > 0]
         if amounts:
@@ -365,20 +368,72 @@ def check_cents(price, text):
     return round(price / 100, 2) if shown and round(price, 2) not in shown and round(price / 100, 2) in shown else price
 
 
-def check_total(total, text):
+def check_total(total, text, guess=True):
     """The model's total held against the email it read. A total the email never shows is a misread: most often
     the cents run together with the dollars ($45<sup>00</sup> read as 4500), so the same number with the decimal
-    put back wins when the email shows it; otherwise the email's own Total line. When the email shows no money at
-    all (or the total), the model's answer stands."""
+    put back wins when the email shows it; otherwise the email's own Total line; otherwise none at all. A price
+    is never kept that the email doesn't show: an email with no money in it has no total."""
     if total is None:
         return None
-    shown = amounts_in(text)
-    if not shown or round(total, 2) in shown:
+    if written(total, text):
         return total
-    if round(total / 100, 2) in shown:
+    if written(round(total / 100, 2), text):
         return round(total / 100, 2)
-    found = find_total(text)
-    return found if found is not None else total
+    return find_total(text, guess) if amounts_in(text) else None
+
+
+def written(value, text):
+    """True when the email shows this amount: with a currency sign, or as a bare receipt number (26.98, 1,210.50)."""
+    if round(value, 2) in amounts_in(text):
+        return True
+    forms = {f"{value:.2f}", f"{value:,.2f}"}
+    return any(re.search(rf"(?<![\d.,]){re.escape(f)}(?![\d])", text or "") for f in forms)
+
+
+def shown_amount(value, text):
+    """value when the email shows that amount (or it with the decimal put back), else None."""
+    if value is None:
+        return None
+    if written(value, text) or (value == 0 and not amounts_in(text)):
+        return value
+    return round(value / 100, 2) if written(round(value / 100, 2), text) else None
+
+
+# A shipping or delivery notice: it tells you a package moved, and any price in it is an item's, never what the
+# order cost. Its total comes only from a labelled Total line; otherwise the order confirmation gives it.
+SHIP_NOTICE = re.compile(
+    r"\b(has|have) (arrived|shipped|been delivered|been shipped)|\barrived\b|\barriving\b|\babout to (arrive|ship)|"
+    r"\bdelivered\b|\bout for delivery\b|\bon (its|their|the) way\b|\bshipped\b|\bshipping (confirmation|update|"
+    r"notification)|\bshipment\b|\bin transit\b|\btracking (number|info|update)|\bready for pick ?up\b|"
+    r"\bpicked up\b|\bdelivery (update|scheduled|attempt|exception)|\bpackage\b", re.I)
+CONFIRMATION = re.compile(r"\b(order (confirm\w*|received|placed)|thanks? (you )?for (your )?(order|purchase)|"
+                          r"receipt|invoice|we('ve| have) (got|received) your order|ordered \d+ items?|your order of)\b",
+                          re.I)
+
+
+# Other news about an order that isn't what it cost: a cancel (whole or one item), a delay, a new delivery date.
+OTHER_NOTICE = re.compile(r"\bcancel+(ed|ation|ing)?\b|\bdelay(ed)?\b|\bnew (estimated )?delivery date\b|"
+                          r"\b(running|arrive) late\b|\blater than expected\b|\bhad to cancel\b|"
+                          r"\barrives? (today|tomorrow|soon)\b|\bdelivery estimate\b|\bapproval required\b|"
+                          r"\breview\b|\bmeet your expectations\b|\breturn (request|label|started|received)\b|"
+                          r"\bdrop-?off\b|\bupdate your payment\b|\brefund(ed)?\b", re.I)
+
+
+def shipping_notice(email, label=None):
+    """True for news about an order that is not the order itself, from its subject: shipped, delivered, delayed or
+    cancelled (see SHIP_NOTICE, OTHER_NOTICE). Its total is never read from a price in it: the order confirmation
+    gives that, as on your bookkeeping sheet. label is what the sheet says emails like it are ("order" makes it a
+    confirmation, anything else a notice)."""
+    if label in ("shipped", "order", "cancelled", "partial", "refunded"):
+        return label != "order"
+    subject = email.subject or ""
+    return bool(SHIP_NOTICE.search(subject) or OTHER_NOTICE.search(subject)) and not CONFIRMATION.search(subject)
+
+
+# Not a sale: a listing going live, or money you sent someone (a Zelle, Venmo or PayPal payment to a person).
+NOT_A_SALE = re.compile(r"\b(has been listed|is (now )?listed|listing is live|you listed|listed for sale|your new listing|"
+                        r"payment to [^\n]{1,60}? (is|was) (complete|sent)|you sent|you('ve| have) sent|money sent|"
+                        r"request(ed)? (money|payment))\b", re.I)
 
 
 def _date(value):
@@ -476,8 +531,15 @@ def normalize(data, email):
 
     if kind == "botting_expense" and NOT_A_CHARGE.search(email.subject or "") and not PAID_WORDS.search(email.subject or ""):
         kind = "other"  # a reminder or renewal notice, not money spent
+    notice = kind == "order" and shipping_notice(email, data.get("_book_label"))
     if kind in ("botting_expense", "order"):
-        total = find_total(email.body) if total is None else check_total(total, email.body)
+        if notice:  # as on your bookkeeping sheet, only the order confirmation says what an order cost: a
+            total = None  # shipment's Total is that box's share, and any other price is an item's
+        else:
+            total = find_total(email.body) if total is None else check_total(total, email.body)
+    if kind == "sale" and NOT_A_SALE.search(f"{email.subject}\n{(email.body or '')[:1500]}") \
+            and not SOLD_WORDS.search(f"{email.subject}\n{(email.body or '')[:1500]}"):
+        kind = "other"  # a listing that went live, or a payment you sent: no money came in
 
     if kind == "botting_expense":
         category = data.get("expense_category")
@@ -498,11 +560,12 @@ def normalize(data, email):
 
     if kind == "sale":
         items = [i for i in data.get("items") or [] if isinstance(i, dict) and _str(i.get("name"))]
-        price, fees, payout = _money(data.get("sale_price")), _money(data.get("fees")), _money(data.get("payout"))
+        text = f"{email.subject}\n{email.body}"
+        price, fees, payout = (shown_amount(_money(data.get(k)), text) for k in ("sale_price", "fees", "payout"))
         if payout is None and price is not None and fees is not None:
             payout = round(price - fees, 2)
         if price is None and payout is None:
-            payout = total if total is not None else find_total(email.body)
+            payout = shown_amount(total, text) if total is not None else find_total(email.body)
         return {
             "kind": "sale",
             "platform": _str(data.get("platform")) or _str(data.get("retailer")) or _sender_name(email.sender),
@@ -530,7 +593,7 @@ def normalize(data, email):
             items.append({
                 "name": _str(item.get("name")),
                 "quantity": item.get("quantity") if isinstance(item.get("quantity"), (int, float)) else 1,
-                "price": check_cents(_money(item.get("price")), email.body),
+                "price": shown_amount(_money(item.get("price")), email.body),
             })
 
     items = drop_suggested(items, email.body)
@@ -554,7 +617,8 @@ def normalize(data, email):
     from .grounding import ground_order, address_shown, name_shown
     from . import rulefields
     rules = rulefields.read(email)
-    if rules["total"] is not None and (total is None or (rules["sum_ok"] and round(total, 2) != rules["total"])):
+    if rules["total"] is not None and not notice \
+            and (total is None or (rules["sum_ok"] and round(total, 2) != rules["total"])):
         total = rules["total"]
     address, name = _str(data.get("shipping_address")), _str(data.get("shipping_name"))
     if rules["address"] and (not address or not address_shown(address, f"{email.subject}\n{email.body}")):
@@ -815,10 +879,14 @@ def disagrees(raw, rules):
     return off
 
 
-def extract_raw(llm, email, max_body_chars=12000, examples=(), platforms=(), resale=(), hint=""):
+def extract_raw(llm, email, max_body_chars=12000, examples=(), platforms=(), resale=(), hint="", book_label=None):
     """(the model's raw JSON, the cleaned result). resale: your resale product words (resale.words), so a purchase
-    of them from any store is an order, and a mixed receipt keeps only them. hint: shared lessons for this store."""
+    of them from any store is an order, and a mixed receipt keeps only them. hint: shared lessons for this store.
+    book_label: what your bookkeeping sheet says emails like this one are (booktrain), e.g. "shipped"."""
     from . import rulefields
+
+    def normalize(data, email):  # the sheet's word goes along, so a shipping notice never gets a made-up total
+        return _normalize(dict(data, _book_label=book_label) if book_label else data, email)
     rules = rulefields.read(email)
     user = email_prompt(email, max_body_chars, platforms, resale) + (hint or "") + rule_hints(rules)
 
@@ -862,5 +930,9 @@ def extract_raw(llm, email, max_body_chars=12000, examples=(), platforms=(), res
     return raw, result
 
 
-def extract(llm, email, max_body_chars=12000, examples=(), platforms=(), resale=(), hint=""):
-    return extract_raw(llm, email, max_body_chars, examples, platforms, resale, hint)[1]
+def extract(llm, email, max_body_chars=12000, examples=(), platforms=(), resale=(), hint="", book_label=None):
+    return extract_raw(llm, email, max_body_chars, examples, platforms, resale, hint, book_label)[1]
+
+
+def _normalize(data, email):
+    return normalize(data, email)

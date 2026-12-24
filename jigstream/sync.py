@@ -96,6 +96,54 @@ SHIP_STEPS = (
 )
 
 
+ENDING = re.compile(r"\border\b[^\n]{0,40}?\bending(?: in)?\s*(?:#\s*)?(\d{4})\b", re.I)
+
+
+def order_by_ending(email, store):
+    """(the last 4 digits an email gives instead of the order number, the one open order of that store they fit)
+    ("order ending in 7484", as Target writes on item cancels and delivery-date changes). (None, None) when the
+    email gives a full number or no ending; (digits, None) when no single order fits."""
+    from .extract import find_order_number
+    text = f"{email.subject}\n{(email.body or '')[:3000]}"
+    m = ENDING.search(text)
+    if not m or find_order_number(email):
+        return None, None
+    from .booktrain import domain
+    digits, shop = m.group(1), domain(email.sender).split(".")[0]
+    rows = [r for r in store.db.execute(
+        "SELECT * FROM tracked_orders WHERE order_number LIKE ? AND COALESCE(shipping_status, '')"
+        " NOT IN ('cancelled', 'refunded', 'returned', 'not_an_order', 'expense', 'sale')", (f"%{digits}",))
+        if re.sub(r"\D", "", r["order_number"] or "").endswith(digits)]
+    if len(rows) > 1 and shop:
+        rows = [r for r in rows if shop in re.sub(r"[^a-z]", "", (r["retailer"] or "").lower())
+                or shop in (r["merge_key"] or "").lower()]
+    return digits, (rows[0] if len(rows) == 1 else None)
+
+
+def ending_update(email, store):
+    """An email that names its order only by the last 4 digits: joined to that order, as your bookkeeping sheet
+    does. A partial cancel or a new delivery date changes nothing but adds the email to the order; shipped or
+    delivered moves it on; a full cancel cancels it. Never a price, never a new order. Returns (result or None,
+    whether the email named an order this way)."""
+    digits, row = order_by_ending(email, store)
+    if digits is None:
+        return None, False
+    if row is None:
+        return None, True
+    subject = email.subject or ""
+    status = row["shipping_status"]
+    signal = cancel_signal(email)
+    if signal == "cancelled":
+        status = "cancelled"
+    elif not re.search(r"\bcancel", subject, re.I):
+        status = next((step for step, pattern in SHIP_STEPS if pattern.search(subject)), status)
+    tracking, carrier = find_tracking(f"{subject}\n{(email.body or '')[:20000]}")
+    return {"kind": "order", "retailer": row["retailer"], "order_number": row["order_number"], "order_date": None,
+            "items": [], "total": None, "currency": row["currency"], "shipping_address": None, "shipping_name": None,
+            "recipient_email": None, "tracking_number": tracking, "tracking_url": None,
+            "carrier": carrier or carrier_for(tracking), "shipping_status": status, "estimated_delivery": None}, True
+
+
 def one_off(email):
     """No order number, tracking number or cancel in it: nothing that makes one copy differ from the next, so
     the same store and subject read as "not relevant" once is the same ad again."""
@@ -104,19 +152,29 @@ def one_off(email):
         and not find_tracking(f"{email.subject}\n{(email.body or '')[:20000]}")[0]
 
 
-def shipping_update(email, store):
+def shipping_update(email, store, label=None):
     """A shipping notice ("your order has shipped", "out for delivery", "delivered") with a tracking number, for
     exactly one order you already have: what to save, without asking the model. The order's items and prices
     stay as read from its confirmation. None for anything else (no tracking, a cancel or refund, an order not
-    seen yet, two orders named), which goes to the model as before."""
+    seen yet, two orders named), which goes to the model as before. label: what your bookkeeping sheet says
+    emails like this are; "shipped" needs no tracking number, "cancelled" cancels the order it names."""
     subject = email.subject or ""
+    if label == "cancelled" and cancel_signal(email) == "cancelled" and (row := store.order_named_in(email)) is not None:
+        return {"kind": "order", "retailer": row["retailer"], "order_number": row["order_number"], "order_date": None,
+                "items": [], "total": None, "currency": row["currency"], "shipping_address": None,
+                "shipping_name": None, "recipient_email": None, "tracking_number": None, "tracking_url": None,
+                "carrier": None, "shipping_status": "cancelled", "estimated_delivery": None}
+    if label not in (None, "shipped"):
+        return None
     if cancel_signal(email) or re.search(r"\b(refund|return|cancel|delay|exception|problem|unable)\w*", subject, re.I):
         return None
     status = next((step for step, pattern in SHIP_STEPS if pattern.search(subject)), None)
+    if not status and label == "shipped":
+        status = "delivered" if re.search(r"\barriv|\bdeliver", subject, re.I) else "shipped"
     if not status:
         return None
     tracking, carrier = find_tracking(f"{subject}\n{(email.body or '')[:20000]}")
-    if not tracking:
+    if not tracking and label != "shipped":
         return None
     row = store.order_named_in(email)
     if row is None:
@@ -217,15 +275,57 @@ def hand_answer(db, message_id):
 PRIVATE = ("kind", "items", "shipping_address", "shipping_name", "recipient_email", "account")
 
 
-def process(email, store, llm, config, counts, log, examples=(), platforms=(), quiet=(), words=()):
-    """Read one email and save what it is. words: your resale product words. Returns the result, or None when
-    the email was skipped or failed."""
+class Book(dict):
+    """What your bookkeeping sheet taught: {(store domain, subject shape): label}, and in .orders every order it
+    keeps by number (booktrain.book_orders), with its real total and status."""
+    orders = {}
+    senders = {}
+
+
+def book_labels(db):
+    """Book: the subject rules ("order", "shipped", "cancelled", "partial", "refunded" or "other") and the orders
+    your bookkeeping sheet taught (Training > Learn from a sheet)."""
+    from . import booktrain
+    booktrain.ensure(db)
+    book = Book({(r["sender_domain"], r["shape"]): r["label"]
+                 for r in db.execute("SELECT sender_domain, shape, label FROM book_rules")})
+    book.orders = booktrain.book_orders(db)
+    book.senders = {r[0]: r[1] for r in db.execute("SELECT sender_domain, category FROM book_senders")}
+    return book
+
+
+def book_label(email, book):
+    if not book:
+        return None
+    from .booktrain import domain, shape
+    return book.get((domain(email.sender), shape(email.subject)))
+
+
+def process(email, store, llm, config, counts, log, examples=(), platforms=(), quiet=(), words=(), book=None):
+    """Read one email and save what it is. words: your resale product words. book: what your bookkeeping sheet
+    taught (book_labels). Returns the result, or None when the email was skipped or failed."""
     if bottrack_own(email.subject):  # BotTrack's own mail, like a friend's logs: never their orders in yours
         store.record_email(email, "skipped")
         counts["skipped"] += 1
         return
     seller = bool(platforms_named(email, platforms))  # a selling app's payout or trade-in reads differently
     hand = hand_answer(store.db, email.message_id) if email.message_id else None
+    label = None if hand else book_label(email, book)
+    category = None
+    if not hand and getattr(book, "senders", None):
+        from .booktrain import domain, sender_says
+        category = book.senders.get(domain(email.sender))
+        if sender_says(category) == "skip" and not seller and not (resale_hits(email, words) and purchase_proof(email)):
+            store.record_email(email, "other")  # your bookkeeping sheet files this store's mail as personal or ignored
+            counts["other"] += 1
+            logger.debug("not an order (your bookkeeping sheet files this store as %s): %s | %s", category,
+                         email.sender, email.subject[:80])
+            return {"kind": "other"}
+    if label == "other" and not seller and not (resale_hits(email, words) and purchase_proof(email)):
+        store.record_email(email, "other")  # your bookkeeping sheet says emails like this aren't orders
+        counts["other"] += 1
+        logger.debug("not an order (your bookkeeping sheet): %s | %s", email.sender, email.subject[:80])
+        return {"kind": "other"}
     if seller and MONEY.search(f"{email.subject}\n{email.body[:20000]}"):
         quiet = ()
     elif not looks_like_purchase(email) and not hand:
@@ -239,14 +339,28 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
         logger.info("skipped (%s order): %s | %s", food, email.sender, email.subject[:80])
         return
     if not seller and not hand and not purchase_proof(email) and not botting_signals(email) \
-            and not BILLING.search(email.subject or ""):
+            and not BILLING.search(email.subject or "") \
+            and not ENDING.search(f"{email.subject}\n{(email.body or '')[:3000]}"):
         # No order number, receipt, payment, tracking or cancel: an order read from it is thrown away as an ad
         # anyway (extract), and nothing in it says botting tool or bill, so the model's 20-odd seconds buy nothing.
         store.record_email(email, "skipped")
         counts["skipped"] += 1
         logger.debug("skipped (no proof of purchase): %s | %s", email.sender, email.subject[:80])
         return
-    if not hand and not seller and (update := shipping_update(email, store)):  # news about an order you have
+    if not hand and not seller:
+        update, by_ending = ending_update(email, store)
+        if update:
+            store.save(email, update)
+            counts["order"] += 1
+            logger.info("order update by its last 4 digits, without the model: %s | %s", email.sender,
+                        email.subject[:80])
+            return update
+        if by_ending:  # its order isn't read yet (newest mail comes first): left for the next sync to join
+            counts["waiting"] = counts.get("waiting", 0) + 1
+            logger.debug("waiting for the order it names by its last 4 digits: %s | %s", email.sender,
+                         email.subject[:80])
+            return
+    if not hand and not seller and (update := shipping_update(email, store, label)):  # news about an order you have
         store.save(email, update)
         counts["order"] += 1
         logger.info("order shipping update without the model: %s | %s -> %s", email.sender, email.subject[:80],
@@ -274,7 +388,10 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
     try:
         shown = examples(email) if callable(examples) else examples  # the examples closest to this email
         hint = examples.hint(email) if hasattr(examples, "hint") else ""  # what other users taught about this store
-        result = extract(llm, email, config.max_body_chars, shown, platforms, words, hint)
+        if category and sender_says(category):  # how your bookkeeping sheet files this store's mail
+            hint += (f"\n\n(Your bookkeeping files this store's emails as: {category}. Use it for the kind, unless "
+                     "the email clearly says otherwise.)")
+        result = extract(llm, email, config.max_body_chars, shown, platforms, words, hint, label)
     except LLMError as e:
         if "Could not reach" in str(e):
             raise
@@ -292,6 +409,9 @@ def process(email, store, llm, config, counts, log, examples=(), platforms=(), q
         counts["skipped"] += 1
         logger.info("skipped (food items only): %s | %s", email.sender, email.subject[:80])
         return
+    if not hand and getattr(book, "orders", None):  # the sheet knows this order: its total and status are the truth
+        from .booktrain import use_truth
+        result, _ = use_truth(dict(result), book.orders)
     if hand:  # your correction wins over what the model says now
         from .extract import normalize
         if hand.get("kind") != result.get("kind"):
@@ -341,6 +461,7 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
     examples = packs.picker(store, few_shot(store)) if config.use_examples else []
     quiet = quiet_senders(store.db)
     words = resale.words(store.db)
+    book = book_labels(store.db)
     if quiet:
         logger.info("%d sender(s) only send ads; their ads skip the model", len(quiet))
     if examples:
@@ -349,7 +470,7 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
     if emails is not None:
         for email in emails:
             if email.message_id not in seen:
-                process(email, store, llm, config, counts, log, examples, platforms, quiet, words)
+                process(email, store, llm, config, counts, log, examples, platforms, quiet, words, book)
         counts.pop("streak", None)
         return counts
 
@@ -364,18 +485,23 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
         span = "whole mailbox" if days is None else f"last {days} days"
         log(f"[{n}/{len(config.accounts)}] {address}: {span}")
         total = {"n": 0}
+        where = f"Inbox {n} of {len(config.accounts)} ({address})"
+        progress(f"{where}: signing in ({span})...")
 
-        def on_total(count, address=address):
+        def on_total(count, address=address, where=where):
             total["n"] = count
             log(f"  {count} new emails to check")
+            progress(f"{where}: {count:,} new emails to check")
 
+        progress(f"Inbox {n} of {len(config.accounts)} ({address}): finding new emails ({span})...")
         try:
             emails = fetch_emails(config, address, password, days, seen, on_total,
-                                  skip_head=header_skip(store, quiet))
+                                  skip_head=header_skip(store, quiet),
+                                  on_step=lambda text, where=where: progress(f"{where}: {text}"))
             for i, email in enumerate(ahead(emails), 1):
                 if stop():
                     break
-                progress(f"Inbox {n} of {len(config.accounts)} ({address}): email {i} of {total['n']}")
+                progress(f"{where}: email {i:,} of {total['n']:,}")
                 if email.message_id in seen:
                     continue
                 if email.header_only:  # its headers were enough: never downloaded
@@ -383,7 +509,7 @@ def run_sync(config, store, emails=None, llm=None, log=print, progress=None, sto
                     counts["skipped"] += 1
                     seen.add(email.message_id)
                     continue
-                process(email, store, llm, config, counts, log, examples, platforms, quiet, words)
+                process(email, store, llm, config, counts, log, examples, platforms, quiet, words, book)
                 seen.add(email.message_id)
         except LLMError:
             raise
@@ -440,10 +566,10 @@ def quick_check(config, store, llm=None, newest=0, stop=None, fetch=None):
                 if not picked:  # only worth building once there's something new to read
                     llm = llm or llm_for(config)
                     picked.update(platforms=sales.platforms(store.db), quiet=quiet_senders(store.db),
-                                  words=resale.words(store.db),
+                                  words=resale.words(store.db), book=book_labels(store.db),
                                   examples=packs.picker(store, few_shot(store)) if config.use_examples else [])
                 process(email, store, llm, config, counts, log, picked["examples"], picked["platforms"],
-                        picked["quiet"], picked["words"])
+                        picked["quiet"], picked["words"], picked["book"])
         except LLMError:
             raise
         except Exception as e:
@@ -659,6 +785,7 @@ def summary(counts):
     text = (f"{counts['order']} order emails, {counts['botting_expense']} botting receipts, "
             + (f"{counts['sale']} sales, " if counts.get("sale") else "") +
             f"{counts['other']} not relevant, {counts['skipped']} skipped without the model, "
+            + (f"{counts['waiting']} waiting for their order, " if counts.get("waiting") else "") +
             f"{counts['error']} errors")
     if counts["failed_inboxes"]:
         text += f". Could not sync: {', '.join(counts['failed_inboxes'])}"

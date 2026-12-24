@@ -81,9 +81,9 @@ def find_order_number(subject, lines):
 # ---------------------------------------------------------------- money
 
 MONEY_ONLY = re.compile(r"^[-–(]?\s*(?:US|CA|A)?\s?[$£€]\s?(-?\d[\d,]*(?:\.\d{1,2})?)\s*(?:USD|CAD|EUR|GBP)?\)?$"
-                        r"|^(-?\d[\d,]*\.\d{2})\s*(?:USD|CAD|EUR|GBP)$", re.I)
+                        r"|^(-?\d[\d,]*\.\d+)\s*(?:USD|CAD|EUR|GBP)$", re.I)
 MONEY_IN = re.compile(r"(?:US|CA|A)?\s?[$£€]\s?(-?\d[\d,]*(?:\.\d{1,2})?)(?![\d/])|"
-                      r"\b(\d[\d,]*\.\d{2})\s*(?:USD|CAD|EUR|GBP)\b")
+                      r"(?<![\d.,])(\d[\d,]*\.\d+)\s*(?:USD|CAD|EUR|GBP)\b")
 
 _LABEL_TAIL = r"[\w\s().,&:/#*-]{0,24}"
 LABELS = [

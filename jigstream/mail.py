@@ -557,12 +557,15 @@ def spam_folder(imap):
     return '"[Gmail]/Spam"'
 
 
-def _new_uids(imap, uids, skip):
-    """The uids whose Message-ID isn't in skip, newest first."""
+def _new_uids(imap, uids, skip, on_step=None):
+    """The uids whose Message-ID isn't in skip, newest first. on_step(done, total) is told how far it got, since a
+    whole mailbox (100,000 emails) takes minutes."""
     uids = uids[::-1]
     new = []
     # Read Message-IDs in batches so already-processed mail costs almost nothing.
-    for batch in _batches(uids, 500):
+    for n, batch in enumerate(_batches(uids, 500)):
+        if on_step and n % 10 == 0:
+            on_step(n * 500, len(uids))
         status, data = imap.uid("FETCH", b",".join(batch), "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
         if status != "OK":
             new.extend(batch)
@@ -585,15 +588,18 @@ def _new_uids(imap, uids, skip):
     return new
 
 
-def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=None, skip_head=None):
+def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=None, skip_head=None, on_step=None):
     """Yield new Email objects from one inbox: on Gmail All Mail then Spam (forwarded receipts often land there),
     on any other server every mail folder with Junk last. Newest first within each folder.
 
     days=None searches the whole mailbox. Messages whose Message-ID is in skip_ids
     are never downloaded, which is what makes an interrupted backfill resumable.
     skip_head(message_id, sender, subject) returning True yields that email with only its headers (header_only), so
-    an ad from a sender that only sends ads costs a header read, not a download.
+    an ad from a sender that only sends ads costs a header read, not a download. Headers are read 100 at a time
+    as the emails are reached (CHUNK at a time), so the first email comes right away even in a mailbox of 100,000.
+    on_step(text) says what it's doing before the first email (searching, checking which emails are new).
     """
+    step = on_step or (lambda text: None)
     imap = connect(config, address, password, timeout=120)
     try:
         skip = set(skip_ids)
@@ -605,13 +611,16 @@ def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=Non
                     raise RuntimeError(f"Could not open mailbox {folder} for {address}")
                 logger.info("%s: folder %s not available, skipping it", address, folder)
                 continue  # no Spam folder visible over IMAP: carry on without it
+            where = folder.strip('"')
+            step(f"Searching {where}...")
             uids = find_uids(imap, config.search_query, spam, days)
             if uids is None:
                 if n == 0 and is_gmail(imap):
                     raise RuntimeError(f"Gmail search failed for {address}")
                 logger.info("%s: search failed in %s, skipping it", address, folder)
                 continue
-            plan.append((folder, _new_uids(imap, uids, skip)))
+            plan.append((folder, _new_uids(imap, uids, skip, lambda done, total, where=where: step(
+                f"Finding new emails in {where}: {done:,} of {total:,} checked"))))
             logger.info("%s %s: %d new matching emails (last %s days)", address, folder, len(plan[-1][1]),
                         days or "all")
         if config.max_emails:
@@ -627,23 +636,54 @@ def fetch_emails(config, address, password, days=None, skip_ids=(), on_total=Non
             if not uids:
                 continue
             imap.select(folder, readonly=True)
-            heads = _headers(imap, uids) if skip_head else {}
-            for uid in uids:
-                head = heads.get(uid)
-                if head and head.message_id and skip_head(head.message_id, head.sender, head.subject):
-                    head.account = address
-                    yield head
-                    continue
-                status, data = imap.uid("FETCH", uid, "(BODY.PEEK[])")
-                if status != "OK" or not data or not isinstance(data[0], tuple):
-                    continue
-                msg = parse_message(data[0][1])
-                if not msg.message_id:
-                    msg.message_id = f"uid-{address}-{folder}-{uid.decode()}"
-                msg.account = address
-                yield msg
+            # A chunk at a time: its headers, then every body still wanted in one request. One request per email
+            # was most of the time a big sync spent on mail the model never sees.
+            for chunk in _batches(uids, CHUNK):
+                heads = _headers(imap, chunk) if skip_head else {}
+                want = []
+                for uid in chunk:
+                    head = heads.get(uid)
+                    if head and head.message_id and skip_head(head.message_id, head.sender, head.subject):
+                        head.account = address
+                        yield head
+                    else:
+                        want.append(uid)
+                bodies = _bodies(imap, want)
+                for uid in want:
+                    raw = bodies.get(uid)
+                    if raw is None:
+                        continue
+                    msg = parse_message(raw)
+                    if not msg.message_id:
+                        msg.message_id = f"uid-{address}-{folder}-{uid.decode()}"
+                    msg.account = address
+                    yield msg
     finally:
         _close(imap)
+
+
+CHUNK = 25  # emails downloaded per request in a sync
+
+
+def _bodies(imap, uids):
+    """{uid: raw message} for uids, in one FETCH; any the reply doesn't clearly give are fetched one by one."""
+    out = {}
+    if len(uids) > 1:
+        status, data = imap.uid("FETCH", b",".join(uids), "(UID BODY.PEEK[])")
+        if status == "OK":
+            for i, part in enumerate(data or []):
+                if not isinstance(part, tuple):
+                    continue
+                after = data[i + 1] if i + 1 < len(data) and isinstance(data[i + 1], bytes) else b""
+                m = re.search(rb"UID (\d+)", part[0]) or re.search(rb"UID (\d+)", after)
+                if m and m.group(1) in uids:
+                    out[m.group(1)] = part[1]
+    for uid in uids:
+        if uid not in out:
+            status, data = imap.uid("FETCH", uid, "(BODY.PEEK[])")
+            if status == "OK" and data and isinstance(data[0], tuple):
+                out[uid] = data[0][1]
+    return out
 
 
 def _headers(imap, uids):

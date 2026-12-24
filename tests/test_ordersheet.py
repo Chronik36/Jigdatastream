@@ -146,7 +146,7 @@ def test_sale_emails_from_any_platform_are_told_apart():
     assert t("eBay <ebay@ebay.com>", "Order confirmed: Pokemon ETB", "Sold by: cardshop") is None  # you bought it
     assert t("Mercari <no-reply@mercari.com>", "Your order has shipped") is None
     assert t("Target <orders@target.com>", "Your item sold out") is None  # not a selling platform
-    email = Email("<v>", "Vinted <no-reply@vinted.com>", "You sold an item!", "2026-10-20T10:00:00", "")
+    email = Email("<v>", "Vinted <no-reply@vinted.com>", "You sold an item!", "2026-10-20T10:00:00", "Sold for $35.00")
     r = normalize(as_sale({"kind": "order", "retailer": "Vinted", "total": 35.0, "items": [{"name": "Hoodie"}],
                            "shipping_status": "ordered"}, "Vinted"), email)
     assert (r["kind"], r["platform"], r["item"], r["sale_price"], r["payout"]) == ("sale", "Vinted", "Hoodie", 35.0, None)
