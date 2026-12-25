@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS sync_peers (
 # Bookkeeping that belongs to one computer: its Undo history, the phone's change counter, the price re-check
 # cursor, and the AI adapters trained here (their files are on this computer only).
 LOCAL_TABLES = {"undo_log", "undo_steps", "change_count", "price_recheck", "sqlite_sequence", "ai_adapters",
-                "store_fixes", "browser_settings"}
+                "store_fixes", "browser_settings", "cleanup_mail", "cleanup_scans"}
 LOCAL_COLUMNS = {"ai_tasks": {"adapter_id"}}
 # Numbers that point at another table's row.
 LINKS = {("ai_task_examples", "task_id"): "ai_tasks", ("browsers", "proxy_id"): "proxies",

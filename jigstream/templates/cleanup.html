@@ -1,0 +1,113 @@
+{% extends "base.html" %}{% block body %}
+<style>
+.rh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}.rh h2{margin:0;flex:1 1 auto}.rh form{margin:0}
+.rh button{padding:6px 12px;font-size:13px}
+.rf{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.rf a{padding:4px 12px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted);font-size:13px}
+.rf a b{color:var(--text,inherit);margin-left:4px}.rf a.on{color:var(--accent);background:var(--accent-soft);border-color:transparent}
+.cnote{font-size:12px;margin:0 0 10px}
+.cbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 10px;font-size:13px}.cbar button{padding:6px 12px;font-size:13px;margin:0}
+.cbar label{display:flex;gap:6px;align-items:center;margin:0}
+.cl{display:grid;gap:6px}
+.cr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:start}
+.cr>input{margin:13px 0 0 4px}
+.cp>summary{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px;list-style:none;
+  border:1px solid var(--line);border-radius:10px;cursor:pointer;font-size:13px}
+.cp>summary::-webkit-details-marker{display:none}.cp>summary:hover{border-color:var(--line-2)}
+.cp[open]>summary{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.cp .in{border:1px solid var(--line);border-top:0;border-radius:0 0 10px 10px;padding:10px 12px;display:grid;gap:8px;font-size:13px}
+.cp dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0}.cp dt{color:var(--muted)}.cp dd{margin:0;word-break:break-word}
+.cp .ft{display:flex;gap:8px;flex-wrap:wrap}.cp .ft form{margin:0}.cp .ft button,.cp .ft .button{padding:5px 10px;font-size:12px;margin:0}
+.t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.d{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.s{font-size:11px;padding:2px 9px;border-radius:999px;white-space:nowrap;border:1px solid currentColor;color:var(--muted)}
+.s.unsubscribed{color:var(--green)}.s.open{color:var(--orange,#f59e0b)}.s.failed{color:var(--red,#ef4444)}.s.orders{color:var(--accent)}
+.crun{padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:0 0 12px;font-size:13px}
+</style>
+
+<div class="rh"><h2>Inbox cleanup</h2>
+  <form method="post" action="/cleanup/scan"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button {{'disabled' if state.running or not inboxes}}>{{ 'Working…' if state.running else 'Scan' }}</button></form>
+  <details class="more"><summary>⋯</summary><div>
+    <form method="post" action="/cleanup/scan"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="days" value="0"><button {{'disabled' if state.running or not inboxes}}>Scan the whole mailbox</button></form>
+  </div></details>
+</div>
+<p class="muted intro">Unsubscribe from mailing lists and clear out their old mail, in every inbox on Setup.
+Scan reads only email headers (the last {{days}} days; ⋯ for the whole mailbox) and lists every sender of list mail, most emails first.
+<b>Unsubscribe</b> uses the list's own way: one click when the sender offers it, else an unsubscribe email from your inbox, else their page.
+<b>Clean up</b> moves that sender's list mail to Trash, where Gmail keeps it 30 days, and Bring back undoes it.
+Emails BotTrack saved as orders, expenses, sales or raffle wins, starred emails, and anything whose subject is about an order, shipping, a cancel,
+a payment, a win or your account are never moved. Spam is left alone. Nothing changes in your mail until you press a button.</p>
+
+{% if state.running %}<div class="crun" id="crun" data-public>{{state.what}}… <span class="muted">{{state.step}}</span></div>
+{% elif state.done %}<div class="crun" data-public>{{state.done}}</div>{% endif %}
+
+{% if not inboxes %}<p class="muted">Add an inbox on <a href="/setup">Setup</a> first.</p>
+{% elif not scanned %}<p class="muted">Press <b>Scan</b> to find the mailing lists in your inboxes.</p>
+{% else %}
+<div class="rf">
+<a class="{{'on' if show == 'todo'}}" href="/cleanup?show=todo">To do<b>{{counts.todo}}</b></a>
+<a class="{{'on' if show == 'done'}}" href="/cleanup?show=done">Done<b>{{counts.done}}</b></a>
+<a class="{{'on' if show == 'kept'}}" href="/cleanup?show=kept">Kept<b>{{counts.kept}}</b></a>
+<a class="{{'on' if show == 'all'}}" href="/cleanup?show=all">All senders<b>{{counts.all}}</b></a>
+</div>
+<p class="muted cnote" data-public>{{"{:,}".format(counts.emails)}} list emails, {{"{:,}".format(counts.cleanable)}} of them can go to Trash.</p>
+
+<form id="bulk" method="post" action="/cleanup/act" data-confirm="Unsubscribe from the ticked senders and move their list mail to Trash? Order, shipping, win and account emails stay.">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+{% if rows %}<div class="cbar">
+  <label><input type="checkbox" id="pickall"> All</label>
+  <button name="do" value="both">Unsubscribe + clean up</button>
+  <button name="do" value="unsub" class="ghost" data-confirm="Unsubscribe from the ticked senders? Their mail stays where it is.">Unsubscribe only</button>
+  <button name="do" value="clean" class="ghost" data-confirm="Move the ticked senders' list mail to Trash? Order, shipping, win and account emails stay.">Clean up only</button>
+</div>{% endif %}
+</form>
+
+<div class="cl">
+{% for r in rows %}<div class="cr">
+<input type="checkbox" name="sender" value="{{r.sender}}" form="bulk" aria-label="Pick {{r.name}}">
+<details class="cp"><summary><span class="t">{{r.name}}</span>
+<span class="d" data-public>{{"{:,}".format(r.count)}}</span>
+{% if r.status == 'kept' %}<span class="s" data-public>Kept</span>
+{% elif r.status == 'unsubscribed' %}<span class="s unsubscribed" data-public>Unsubscribed</span>
+{% elif r.status == 'open' %}<span class="s open" data-public>Finish on their page</span>
+{% elif r.status == 'failed' %}<span class="s failed" data-public>Didn't work</span>
+{% elif r.sends_orders %}<span class="s orders" data-public title="BotTrack has orders, expenses or sales from this store">Sends your orders</span>
+{% else %}<span class="s" data-public>{{r.way or 'no unsubscribe'}}</span>{% endif %}
+</summary>
+<div class="in"><dl>
+<dt>From</dt><dd>{{r.sender}}</dd>
+{% if r.subject %}<dt>Newest</dt><dd>{{r.subject}}</dd>{% endif %}
+<dt>Inboxes</dt><dd>{{r.inboxes|join(", ") or "none left"}}</dd>
+<dt>Unsubscribe</dt><dd data-public>{{ {'one click': 'one click', 'email': 'sends an unsubscribe email from your inbox', 'their page': 'opens their page'}.get(r.way, 'this list gives no way') }}{% if r.note %} · last time: {{r.note}}{% endif %}</dd>
+<dt>Clean up</dt><dd data-public>{{"{:,}".format(r.cleanable)}} to Trash{% for why, n in r.reasons.items() %} · {{n}} kept ({{why}}){% endfor %}{% if r.trashed %} · {{"{:,}".format(r.trashed)}} already in Trash{% endif %}</dd>
+</dl>
+{% if r.sends_orders %}<p class="muted small" style="margin:0">This store also sends your orders. Unsubscribing stops only its mailing list; order and shipping emails keep coming.</p>{% endif %}
+<div class="ft">
+{% if r.status != 'kept' %}
+<form method="post" action="/cleanup/act" data-confirm="Unsubscribe from {{r.name}} and move {{r.cleanable}} of its emails to Trash?"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button name="do" value="both" {{'disabled' if state.running}}>Unsubscribe + clean up</button></form>
+<form method="post" action="/cleanup/act"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button name="do" value="unsub" class="ghost" {{'disabled' if state.running}}>Unsubscribe</button></form>
+{% if r.cleanable %}<form method="post" action="/cleanup/act" data-confirm="Move {{r.cleanable}} emails from {{r.name}} to Trash?"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button name="do" value="clean" class="ghost" {{'disabled' if state.running}}>Clean up</button></form>{% endif %}
+{% if r.http and r.way != 'one click' %}<a class="button ghost" href="{{r.http}}" target="_blank" rel="noopener noreferrer">Open their page</a>
+<form method="post" action="/cleanup/finished"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button class="ghost">I unsubscribed there</button></form>{% endif %}
+{% endif %}
+{% if r.trashed %}<form method="post" action="/cleanup/back"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button class="ghost" {{'disabled' if state.running}}>Bring back</button></form>{% endif %}
+<form method="post" action="/cleanup/keep"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><input type="hidden" name="keep" value="{{0 if r.status == 'kept' else 1}}"><button class="ghost">{{ 'Stop keeping' if r.status == 'kept' else 'Keep, I want these' }}</button></form>
+</div></div></details></div>
+{% else %}<p class="muted">{{ 'Nothing left to do here.' if show == 'todo' else 'None yet.' }}</p>{% endfor %}
+</div>
+{% endif %}
+
+<script>
+document.getElementById('pickall')?.addEventListener('change', e => {
+  document.querySelectorAll('input[name=sender][form=bulk]').forEach(b => { b.checked = e.target.checked; });
+});
+{% if state.running %}(function poll() {
+  fetch('/cleanup/state').then(r => r.json()).then(s => {
+    if (!s.running) return location.reload();
+    const el = document.getElementById('crun');
+    if (el) { el.textContent = s.what + '… '; const step = document.createElement('span'); step.className = 'muted'; step.textContent = s.step; el.append(step); }
+    setTimeout(poll, 2000);
+  }).catch(() => setTimeout(poll, 4000));
+})();{% endif %}
+</script>
+{% endblock %}
