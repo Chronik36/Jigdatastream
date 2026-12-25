@@ -95,6 +95,8 @@ def create_app(db_path=None):
     app.register_blueprint(sessionconvert.bp)
     app.register_blueprint(rafflewins.bp)
     app.register_blueprint(otherwins.bp)
+    from . import cleanup
+    app.register_blueprint(cleanup.bp)
     app.register_blueprint(others.bp)
     app.register_blueprint(booktrain.bp)
     app.register_blueprint(search.bp)

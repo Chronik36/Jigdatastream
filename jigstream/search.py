@@ -26,6 +26,7 @@ PAGES = [
     ("Base addresses", "/bases", "Tracking", "bases houses jig addresses"),
     ("Wrong address check", "/address", "Tracking", "address problems shipped wrong"),
     ("Inbox", "/inbox", "Tracking", "emails mail gmail labels"),
+    ("Inbox cleanup", "/cleanup", "Tracking", "unsubscribe newsletters mailing lists ads promotions clean up trash delete gmail declutter"),
     ("Financials", "/financials", "Tracking", "money expenses bank books charges spend costs receipts botting"),
     ("Charges", "/bank", "Financials", "bank card charges statements plaid refunds export csv match split not business remove"),
     ("Expenses", "/expenses/ledger", "Financials", "receipts charges list ledger remove delete"),
