@@ -397,3 +397,43 @@ def test_scan_inbox_closes_the_connection(monkeypatch):
     wins = rafflewins.scan_inbox({}, "fake.person@example.com", "not-a-password")
     assert len(wins) == 1
     assert FakeImap.logged_out
+
+
+def _order_mail(store, mid, date, to, status, order_date):
+    from jigstream.mail import Email
+    email = Email(mid, '"Target" <orders_at_oe_target_com_madeup@icloud.com>', "Your order", date, "", "me@example.com",
+                  to=to)
+    store.record_email(email, "order")
+    store.save(email, {
+        "kind": "order", "retailer": "Target", "order_number": "9000000077", "order_date": order_date,
+        "items": [{"name": "Pokémon Trading Card Game: Unova Made Up Premium Collection", "quantity": 1}],
+        "total": 49.99, "currency": "USD", "shipping_address": None, "tracking_number": None, "tracking_url": None,
+        "carrier": None, "shipping_status": status, "estimated_delivery": None, "recipient_email": to})
+
+
+def test_win_bought_when_the_shipped_email_was_read_before_the_confirmation(tmp_path):
+    """Sync reads the newest mail first: the shipped email (12 days after the drawing) makes the order, then the
+    confirmation from inside the purchase window is read. The order keeps the earliest day, so the win is bought."""
+    from jigstream.orderstore import Store
+    con = db.connect(str(tmp_path / "t.db"))
+    store = Store(con)
+    _order_mail(store, "<ship@x>", "2025-12-16T06:08:00+00:00", "fake.alias01@icloud.com", "shipped", "2025-12-16")
+    _order_mail(store, "<conf@x>", "2025-12-04T13:32:00+00:00", "fake.alias01@icloud.com", "ordered", "2025-12-04")
+    assert con.execute("SELECT order_date FROM tracked_orders").fetchone()[0] == "2025-12-04"
+    rafflewins.save(con, [rafflewins.parse_win(win_email(href="https://example.com/x"))])
+    assert rafflewins.match_orders(con) == 1
+    assert rafflewins.rows(con, now=datetime(2025, 12, 4, tzinfo=timezone.utc))[0]["status"] == "bought"
+
+
+def test_old_orders_get_the_day_of_their_earliest_email(tmp_path):
+    import json
+    from jigstream import orderstore
+    con = db.connect(str(tmp_path / "t.db"))
+    orderstore.Store(con)
+    con.execute("DELETE FROM store_fixes WHERE name = 'earliest_order_dates'")
+    for mid, day in (("<a@x>", "2025-12-04T13:00:00+00:00"), ("<b@x>", "2025-12-16T06:00:00+00:00")):
+        con.execute("INSERT INTO emails (message_id, date, kind) VALUES (?, ?, 'order')", (mid, day))
+    con.execute("INSERT INTO tracked_orders (merge_key, retailer, order_date, message_ids) VALUES"
+                " ('target:1', 'Target', '2025-12-16', ?)", (json.dumps(["<b@x>", "<a@x>"]),))
+    orderstore._earliest_order_dates(con)
+    assert con.execute("SELECT order_date FROM tracked_orders").fetchone()[0] == "2025-12-04"
