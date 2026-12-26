@@ -263,7 +263,7 @@ body .fl{color:#7d86a3}
   ("Bot tools", [("/drop", "Drops", "drop"), ("/profiles", "Profiles", "profiles"), ("/cards", "Cards", "cards"), ("/accounts", "Accounts", "key"), ("/browsers", "Browsers", "globe"), ("/emails", "Emails", "emails"), ("/proxies", "Proxies", "proxies"), ("/keywords", "Keywords", "keywords"), ("/products", "Products", "products"), ("/raffles", "Raffle wins", "ticket"), ("/raffle-wins", "Other raffle wins", "ticket"), ("/convert", "Valor → Polar", "swap")]),
 ] %}
 {% set fin_paths = ("/expenses", "/bank", "/books", "/spend") %}
-{% set footer = [("/manual", "Manual", "manual"), ("/m/app", "App & updates", "setup")] if on_phone else [("/manual", "Manual", "manual"), ("/logs", "Logs", "logs"), ("/setup", "Setup", "setup")] %}
+{% set footer = [("/manual", "Manual", "manual"), ("/logs/send", "Send logs", "logs"), ("/m/app", "App & updates", "setup")] if on_phone else [("/manual", "Manual", "manual"), ("/logs", "Logs", "logs"), ("/setup", "Setup", "setup")] %}
 {% if dev_mail %}{% set footer = [("/developer/mail", "Logs & ideas", "inbox")] + footer %}{% endif %}
 {% set update_url = "/m/update" if on_phone else "/update/install" %}
 {% macro icon(name) %}<svg class="i" viewBox="0 0 24 24" aria-hidden="true">{{ icons[name]|safe }}</svg>{% endmacro %}

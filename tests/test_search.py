@@ -93,6 +93,11 @@ def test_phone_does_not_list_mac_only_pages():
     assert not any(p["url"] == "/m/app" for p in search.pages("phone app", on_phone=False))
 
 
+def test_phone_search_finds_send_logs():
+    assert any(p["url"] == "/logs/send" for p in search.pages("send logs", on_phone=True))
+    assert not any(p["url"] == "/logs" for p in search.pages("logs", on_phone=True))
+
+
 def test_every_page_shows_the_search_button(tmp_path, monkeypatch):
     app, _ = _app(tmp_path, monkeypatch)
     html = app.test_client().get("/orders").data
