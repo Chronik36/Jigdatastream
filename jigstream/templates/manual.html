@@ -208,11 +208,13 @@ the receipt to Expenses, and a <i>Sale / payout</i> label adds the sale to the P
 <div class="where">Sidebar → Tracking → <b>Inbox cleanup</b></div>
 <p>Unsubscribe from mailing lists and clear their old mail out of every inbox on Setup. Press <span class="ui">Scan</span>: BotTrack reads only the
 email headers of the last 180 days (⋯ → <span class="ui">Scan the whole mailbox</span> for everything) and lists each sender of mailing-list mail,
-most emails first. Spam is left alone, because unsubscribing from spam tells the spammer your address is real.</p>
+most emails first. Mail forwarded from Outlook or sent through iCloud Hide My Email counts too: BotTrack reads the store behind the
+forward or alias, so each store is one row, with every address it writes to listed inside. Spam is left alone, because unsubscribing from spam tells the spammer your address is real.</p>
 <ul>
-<li><b>Unsubscribe</b> uses the list's own way: one click when the sender offers it, otherwise an unsubscribe email sent from the inbox the list
-writes to, otherwise <span class="ui">Open their page</span> to finish on the sender's site (then press <span class="ui">I unsubscribed there</span>).
-Lists can take a few days to stop.</li>
+<li><b>Unsubscribe</b> does every address a store writes to at once, each with its own link: one click when the sender offers it, otherwise the
+unsubscribe link in the email (BotTrack opens it and checks that the page says you're unsubscribed), otherwise an unsubscribe email from that inbox.
+When a store's page wants a button pressed, the address shows <b>Finish on their page</b> with an <span class="ui">Open</span> link (then press
+<span class="ui">I finished them all</span>). Lists can take a few days to stop.</li>
 <li><b>Clean up</b> moves that sender's list mail to Trash. Gmail keeps Trash for 30 days, and <span class="ui">Bring back</span> moves it out again.</li>
 <li>Never moved: emails BotTrack saved as orders, expenses, sales or raffle wins, starred emails, and emails whose subject is about an order,
 shipping, a cancel, a refund, a payment, a win or your account. A <b>Sends your orders</b> tag means the same store also sends your orders;

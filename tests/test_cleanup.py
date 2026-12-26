@@ -6,13 +6,21 @@ from jigstream.config import Config
 ALL, TRASH = '"[Gmail]/All Mail"', '"[Gmail]/Trash"'
 
 
-def hdr(mid, sender, subject, unsub, post=True):
-    lines = [f"Message-ID: {mid}", f"From: {sender}", f"Subject: {subject}", "Date: Wed, 01 Oct 2026 10:00:00 -0400"]
+def hdr(mid, sender, subject, unsub, post=True, to="me@example.com", body=""):
+    lines = [f"Message-ID: {mid}", f"From: {sender}", f"To: {to}", f"Subject: {subject}",
+             "Date: Wed, 01 Oct 2026 10:00:00 -0400"]
     if unsub:
         lines.append(f"List-Unsubscribe: {unsub}")
         if post:
             lines.append("List-Unsubscribe-Post: List-Unsubscribe=One-Click")
-    return ("\r\n".join(lines) + "\r\n\r\n").encode()
+    if body:
+        lines += ["MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8"]
+    return ("\r\n".join(lines) + "\r\n\r\n" + body).encode()
+
+
+FORWARD = ("<p>---------- Forwarded message ---------<br>From: Big Store News &lt;news@em.bigstore-example.com&gt;<br>"
+           "Sent: Tuesday, September 30, 2026 9:00 AM<br>To: me@outlook-example.com<br>Subject: Holiday deals</p>"
+           "<p>Big savings inside.</p><a href=\"https://click.bigstore-example.com/u?t=abc\">Unsubscribe</a>")
 
 
 # uid -> (header bytes, flags)
@@ -23,6 +31,14 @@ MAIL = {
     14: (hdr("<a4@x>", "Shop Deals <deals@em.shop-example.com>", "New arrivals", "<https://lists.example.com/u/1>"), ""),
     21: (hdr("<b1@x>", "News <news@letter-example.org>", "This week", "<mailto:leave@letter-example.org?subject=stop>", post=False), ""),
     31: (hdr("<c1@x>", "Friend <pal@example.net>", "lunch?", ""), ""),
+    # Hide My Email: every alias gets its own relay sender, each with its own one-click link.
+    41: (hdr("<h1@x>", "Big Store <news_at_em_bigstore-example_com_ab12cd@icloud.com>", "Top deals",
+             "<https://lists.bigstore-example.com/u/alias1>", to="alias1@icloud.com"), ""),
+    42: (hdr("<h2@x>", "Big Store <news_at_em_bigstore-example_com_ef34gh@icloud.com>", "Top deals",
+             "<https://lists.bigstore-example.com/u/alias2>", to="alias2@icloud.com"), ""),
+    # Forwarded by an Outlook rule: no list headers, the store and the link are only in the body.
+    51: (hdr("<f1@x>", "Me <me@outlook.com>", "FW: Holiday deals", "", to="me@example.com", body=FORWARD), ""),
+    52: (hdr("<f2@x>", "Me <me@outlook.com>", "FW: lunch photos", "", to="me@example.com", body="<p>no footer</p>"), ""),
 }
 
 
@@ -54,6 +70,8 @@ class FakeIMAP:
             out = []
             for u in args[0].split(b","):
                 h, flags = self.box["all"][int(u)]
+                if "HEADER.FIELDS" in args[1]:
+                    h = h.split(b"\r\n\r\n")[0] + b"\r\n\r\n"
                 out += [(b"1 (UID %s FLAGS (%s) BODY[HEADER.FIELDS] {%d}" % (u, flags.encode(), len(h)), h), b")"]
             return "OK", out
         if cmd == "MOVE":
@@ -115,7 +133,7 @@ def test_one_click_never_calls_this_computer():
 
 def test_scan_clean_and_bring_back(tmp_path, monkeypatch):
     app, con, config, box, imaps = setup_world(tmp_path, monkeypatch)
-    assert cleanup.scan_inbox(con, config, "me@example.com", "app-pass", 180) == 5  # the friend's email isn't a list
+    assert cleanup.scan_inbox(con, config, "me@example.com", "app-pass", 180) == 8  # the friend's emails aren't lists
     rows = {r["sender"]: r for r in cleanup.senders(con, "all")}
     shop = rows["deals@em.shop-example.com"]
     assert shop["count"] == 4 and shop["cleanable"] == 1 and shop["sends_orders"] and shop["way"] == "one click"
@@ -125,7 +143,7 @@ def test_scan_clean_and_bring_back(tmp_path, monkeypatch):
 
     assert cleanup.clean(con, config, "deals@em.shop-example.com") == 1
     assert imaps[-1].moves == [(ALL, [11], TRASH)]  # only the plain ad
-    assert set(box["all"]) == {12, 13, 14, 21, 31}
+    assert 11 not in box["all"] and 12 in box["all"]
 
     assert cleanup.bring_back(con, config, "deals@em.shop-example.com") == 1
     assert 11 in box["all"] and not box["trash"]
@@ -141,7 +159,7 @@ def test_unsubscribe_ways_in_order(tmp_path, monkeypatch):
     assert cleanup.unsubscribe(con, config, "news@letter-example.org") == "unsubscribed"
     assert posted == ["https://lists.example.com/u/1"]
     assert sent == [("mailto:leave@letter-example.org?subject=stop", "me@example.com")]
-    assert [r["sender"] for r in cleanup.senders(con, "todo")] == []
+    assert [r["sender"] for r in cleanup.senders(con, "todo")] == ["news@em.bigstore-example.com"]
     assert cleanup.counts(con)["done"] == 2
 
 
@@ -156,3 +174,41 @@ def test_page_and_keep(tmp_path, monkeypatch):
     assert c.post("/cleanup/keep", data={"sender": "news@letter-example.org"}).status_code == 302
     assert "News" not in c.get("/cleanup?show=todo").get_data(as_text=True).split('class="cl"')[1]
     assert "News" in c.get("/cleanup?show=kept").get_data(as_text=True)
+
+
+def test_forwards_and_aliases_are_one_store(tmp_path, monkeypatch):
+    app, con, config, box, imaps = setup_world(tmp_path, monkeypatch)
+    cleanup.scan_inbox(con, config, "me@example.com", "app-pass", 180)
+    rows = {r["sender"]: r for r in cleanup.senders(con, "all")}
+    assert "me@outlook.com" not in rows and not any("icloud" in s for s in rows)
+    big = rows["news@em.bigstore-example.com"]
+    assert big["count"] == 3 and big["name"] == "Big Store"
+    assert sorted(x["subscriber"] for x in big["subs"]) == ["alias1@icloud.com", "alias2@icloud.com", "me@outlook-example.com"]
+
+    posted, visited = [], []
+    monkeypatch.setattr(cleanup, "one_click", lambda url: posted.append(url) or "")
+    monkeypatch.setattr(cleanup, "visit", lambda url: visited.append(url) or (False, "their page asks you to confirm"))
+    assert cleanup.unsubscribe(con, config, "news@em.bigstore-example.com") == "open"
+    assert sorted(posted) == ["https://lists.bigstore-example.com/u/alias1", "https://lists.bigstore-example.com/u/alias2"]
+    assert visited == ["https://click.bigstore-example.com/u?t=abc"]
+    big = {r["sender"]: r for r in cleanup.senders(con, "all")}["news@em.bigstore-example.com"]
+    assert [x["subscriber"] for x in big["pending"]] == ["me@outlook-example.com"]
+    assert "2 of 3 addresses unsubscribed" in big["note"]
+    # Again: only the address still open is tried.
+    posted.clear()
+    monkeypatch.setattr(cleanup, "visit", lambda url: (True, ""))
+    assert cleanup.unsubscribe(con, config, "news@em.bigstore-example.com") == "unsubscribed" and not posted
+
+
+def test_footer_links_and_done_pages():
+    html = '<a href="https://shop.example/p">Shop</a><a href="https://e.example/pref?x=1">Email preferences</a>' \
+           '<a href="https://e.example/u?x=1">Unsubscribe</a>'
+    assert cleanup.body_link(html) == "https://e.example/u?x=1"
+    assert cleanup.body_link("", "To stop these, unsubscribe here: https://e.example/u/9 .") == "https://e.example/u/9"
+    assert cleanup.body_link("<a href='https://shop.example'>Shop</a>") == ""
+    assert cleanup.DONE_PAGE.search("You have been unsubscribed from Big Store emails.")
+    assert cleanup.DONE_PAGE.search("You will no longer receive marketing emails")
+    assert not cleanup.DONE_PAGE.search("Are you sure you want to unsubscribe? Unsubscribe")
+    assert cleanup.sender_of("X <info-us_at_mail_shop_com_x1y2z3@privaterelay.appleid.com>")[0] == "info-us@mail.shop.com"
+    assert cleanup.domain("news_at_em_bigstore-example_com_ab12cd@icloud.com") == "bigstore-example.com"
+    assert not cleanup.visit("https://127.0.0.1/u")[0]

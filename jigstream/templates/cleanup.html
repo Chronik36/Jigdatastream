@@ -33,7 +33,9 @@
 </div>
 <p class="muted intro">Unsubscribe from mailing lists and clear out their old mail, in every inbox on Setup.
 Scan reads only email headers (the last {{days}} days; ⋯ for the whole mailbox) and lists every sender of list mail, most emails first.
-<b>Unsubscribe</b> uses the list's own way: one click when the sender offers it, else an unsubscribe email from your inbox, else their page.
+Mail forwarded from Outlook or sent through iCloud Hide My Email counts too: each store is one row, with every address it writes to.
+<b>Unsubscribe</b> does every address at once, each with its own link: one click when the sender offers it, else the unsubscribe link in the email,
+else an unsubscribe email from your inbox. Lists that want a button pressed on their page are left for you, with a link per address.
 <b>Clean up</b> moves that sender's list mail to Trash, where Gmail keeps it 30 days, and Bring back undoes it.
 Emails BotTrack saved as orders, expenses, sales or raffle wins, starred emails, and anything whose subject is about an order, shipping, a cancel,
 a payment, a win or your account are never moved. Spam is left alone. Nothing changes in your mail until you press a button.</p>
@@ -66,7 +68,7 @@ a payment, a win or your account are never moved. Spam is left alone. Nothing ch
 {% for r in rows %}<div class="cr">
 <input type="checkbox" name="sender" value="{{r.sender}}" form="bulk" aria-label="Pick {{r.name}}">
 <details class="cp"><summary><span class="t">{{r.name}}</span>
-<span class="d" data-public>{{"{:,}".format(r.count)}}</span>
+<span class="d" data-public>{{"{:,}".format(r.count)}}{% if r.subs|length > 1 %} · {{r.subs|length}} addresses{% endif %}</span>
 {% if r.status == 'kept' %}<span class="s" data-public>Kept</span>
 {% elif r.status == 'unsubscribed' %}<span class="s unsubscribed" data-public>Unsubscribed</span>
 {% elif r.status == 'open' %}<span class="s open" data-public>Finish on their page</span>
@@ -78,7 +80,8 @@ a payment, a win or your account are never moved. Spam is left alone. Nothing ch
 <dt>From</dt><dd>{{r.sender}}</dd>
 {% if r.subject %}<dt>Newest</dt><dd>{{r.subject}}</dd>{% endif %}
 <dt>Inboxes</dt><dd>{{r.inboxes|join(", ") or "none left"}}</dd>
-<dt>Unsubscribe</dt><dd data-public>{{ {'one click': 'one click', 'email': 'sends an unsubscribe email from your inbox', 'their page': 'opens their page'}.get(r.way, 'this list gives no way') }}{% if r.note %} · last time: {{r.note}}{% endif %}</dd>
+{% if r.subs|length > 1 or (r.subs and r.subs[0].subscriber not in r.inboxes) %}<dt>Sent to</dt><dd>{% for x in r.subs[:60] %}<div>{{x.subscriber}}{% if x.status %} <span class="s {{x.status}}" data-public>{{ {'unsubscribed': 'Unsubscribed', 'open': 'Finish on their page', 'failed': "Didn't work"}[x.status] }}</span>{% endif %}{% if x.status == 'open' and x.link %} <a href="{{x.link}}" target="_blank" rel="noopener noreferrer">Open</a>{% endif %}</div>{% endfor %}{% if r.subs|length > 60 %}<div class="muted">and {{r.subs|length - 60}} more</div>{% endif %}</dd>{% endif %}
+<dt>Unsubscribe</dt><dd data-public>{{ {'one click': 'one click', 'email': 'sends an unsubscribe email from your inbox', 'footer link': 'opens the unsubscribe link in the email for each address', 'their page': 'opens their page'}.get(r.way, 'this list gives no way') }}{% if r.note %} · last time: {{r.note}}{% endif %}</dd>
 <dt>Clean up</dt><dd data-public>{{"{:,}".format(r.cleanable)}} to Trash{% for why, n in r.reasons.items() %} · {{n}} kept ({{why}}){% endfor %}{% if r.trashed %} · {{"{:,}".format(r.trashed)}} already in Trash{% endif %}</dd>
 </dl>
 {% if r.sends_orders %}<p class="muted small" style="margin:0">This store also sends your orders. Unsubscribing stops only its mailing list; order and shipping emails keep coming.</p>{% endif %}
@@ -87,7 +90,10 @@ a payment, a win or your account are never moved. Spam is left alone. Nothing ch
 <form method="post" action="/cleanup/act" data-confirm="Unsubscribe from {{r.name}} and move {{r.cleanable}} of its emails to Trash?"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button name="do" value="both" {{'disabled' if state.running}}>Unsubscribe + clean up</button></form>
 <form method="post" action="/cleanup/act"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button name="do" value="unsub" class="ghost" {{'disabled' if state.running}}>Unsubscribe</button></form>
 {% if r.cleanable %}<form method="post" action="/cleanup/act" data-confirm="Move {{r.cleanable}} emails from {{r.name}} to Trash?"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button name="do" value="clean" class="ghost" {{'disabled' if state.running}}>Clean up</button></form>{% endif %}
-{% if r.http and r.way != 'one click' %}<a class="button ghost" href="{{r.http}}" target="_blank" rel="noopener noreferrer">Open their page</a>
+{% if r.pending|length == 1 %}<a class="button ghost" href="{{r.pending[0].link}}" target="_blank" rel="noopener noreferrer">Open their page</a>
+<form method="post" action="/cleanup/finished"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button class="ghost">I unsubscribed there</button></form>
+{% elif r.pending %}<form method="post" action="/cleanup/finished"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button class="ghost">I finished them all</button></form>
+{% elif r.http and r.way == 'their page' and not r.status %}<a class="button ghost" href="{{r.http}}" target="_blank" rel="noopener noreferrer">Open their page</a>
 <form method="post" action="/cleanup/finished"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button class="ghost">I unsubscribed there</button></form>{% endif %}
 {% endif %}
 {% if r.trashed %}<form method="post" action="/cleanup/back"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="sender" value="{{r.sender}}"><button class="ghost" {{'disabled' if state.running}}>Bring back</button></form>{% endif %}
