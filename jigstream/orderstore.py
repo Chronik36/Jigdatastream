@@ -142,6 +142,27 @@ def _setup(con):
     con.commit()
     _reread_cancels(con)
     _forget_own_mail(con)
+    _earliest_order_dates(con)
+
+
+def _earliest_order_dates(con):
+    """Once: an order's date is the day of its earliest email. Older builds kept the day of whichever email made the
+    order, and sync reads the newest mail first, so many orders got the day they shipped or arrived. Raffle wins
+    then found no order placed before the purchase deadline and never showed as bought."""
+    con.execute("CREATE TABLE IF NOT EXISTS store_fixes (name TEXT PRIMARY KEY)")
+    if con.execute("SELECT 1 FROM store_fixes WHERE name = 'earliest_order_dates'").fetchone():
+        return
+    days = {r[0]: (r[1] or "")[:10] for r in con.execute("SELECT message_id, date FROM emails")}
+    for row in con.execute("SELECT id, order_date, message_ids FROM tracked_orders").fetchall():
+        try:
+            ids = json.loads(row[2] or "[]")
+        except ValueError:
+            continue
+        first = min((days[i] for i in ids if days.get(i)), default="")
+        if first and (not row[1] or first < row[1][:10]):
+            con.execute("UPDATE tracked_orders SET order_date = ? WHERE id = ?", (first, row[0]))
+    con.execute("INSERT INTO store_fixes VALUES ('earliest_order_dates')")
+    con.commit()
 
 
 def _forget_own_mail(con):
@@ -446,6 +467,10 @@ class Store:
                 continue
             # Newer emails win (an updated delivery date); older ones only fill gaps.
             if row[field] is None or (newer and field in ("tracking_number", "tracking_url", "carrier", "estimated_delivery")):
+                updates[field] = value
+            elif field == "order_date" and str(value)[:10] < str(row[field])[:10]:
+                # The order was placed on its earliest email's day. Sync reads the newest mail first, so the shipped
+                # email (no order date in it, so its own day) often makes the order before the confirmation is read.
                 updates[field] = value
         if updates.get("tracking_number", row["tracking_number"]) != row["tracking_number"]:
             updates["tracking_url"] = result.get("tracking_url")  # a link for the old number no longer fits
