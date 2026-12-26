@@ -437,3 +437,40 @@ def test_old_orders_get_the_day_of_their_earliest_email(tmp_path):
                 " ('target:1', 'Target', '2025-12-16', ?)", (json.dumps(["<b@x>", "<a@x>"]),))
     orderstore._earliest_order_dates(con)
     assert con.execute("SELECT order_date FROM tracked_orders").fetchone()[0] == "2025-12-04"
+
+
+def test_hide_my_email_forwarded_by_another_gmail_keeps_the_alias():
+    """iCloud Hide My Email -> a second Gmail -> this one: To is the store account, not the forwarding Gmail."""
+    import email as email_lib
+    from email import policy
+    from jigstream.mail import original_recipients
+    raw = (b"Delivered-To: me@example.com\r\nX-Forwarded-For: other.inbox@example.com me@example.com\r\n"
+           b"Delivered-To: other.inbox@example.com\r\nTo: Hide My Email <fake.alias01@icloud.com>\r\n"
+           b"From: Target <orders_at_oe1_target_com_madeup@icloud.com>\r\nSubject: Thanks\r\n\r\nhi")
+    msg = email_lib.message_from_bytes(raw, policy=policy.default)
+    assert original_recipients(msg).split(", ")[0] == "fake.alias01@icloud.com"
+
+
+def test_orders_sent_to_a_forwarding_inbox_get_the_store_account_back(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from jigstream import mail, orderstore
+    con = db.connect(str(tmp_path / "t.db"))
+    orderstore.Store(con)
+    for n, (to, mid) in enumerate((("other.inbox@example.com", "<a@x>"), ("other.inbox@example.com", "<b@x>"),
+                                   ("fake.alias09@icloud.com", "<c@x>"))):
+        con.execute("INSERT INTO tracked_orders (merge_key, retailer, account, recipient_email, message_ids)"
+                    " VALUES (?, 'Target', 'me@example.com', ?, ?)", (f"target:{n}", to, json.dumps([mid])))
+    seen = {"<a@x>": "fake.alias01@icloud.com, other.inbox@example.com, me@example.com",
+            "<b@x>": "other.inbox@example.com, me@example.com"}  # really sent to that inbox: kept
+    asked = []
+    monkeypatch.setattr(mail, "recipients_by_message_id",
+                        lambda config, a, p, ids: (asked.extend(ids) or [(i, seen.get(i)) for i in ids]))
+    config = SimpleNamespace(accounts=[("me@example.com", "pw"), ("other.inbox@example.com", "pw")])
+    assert orderstore.repair_recipients(con, config) == 1
+    got = [r[0] for r in con.execute("SELECT recipient_email FROM tracked_orders ORDER BY id")]
+    assert got == ["fake.alias01@icloud.com", "other.inbox@example.com", "fake.alias09@icloud.com"]
+    assert sorted(asked) == ["<a@x>", "<b@x>"]
+    asked.clear()
+    orderstore.repair_recipients(con, config)  # each order is checked once
+    assert asked == []

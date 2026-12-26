@@ -773,6 +773,9 @@ def _run(db_path, config, days):
         wins, problems = scan(config, days, on_inbox=lambda a: state.update(inbox=a), teach=lessons(con))
         settle_unclear(con, config, wins)
         new = save(con, [w for w in wins if w["verdict"] != "no" or w["verdict_by"] == "ai"])
+        from .orderstore import Store, repair_recipients
+        Store(con)
+        repair_recipients(con, config)
         matched = match_orders(con)
         real = sum(1 for w in wins if w["verdict"] == "win")
         check = sum(1 for w in wins if w["verdict"] == "check")

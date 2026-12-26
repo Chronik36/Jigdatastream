@@ -218,12 +218,13 @@ def forwarded_headers(body):
 
 
 def original_recipients(msg, forwarded=None):
-    """Who the store really sent this to, best first: the address in a forwarded block, then
-    X-Original-To and Gmail's X-Forwarded-For (set when another inbox forwards here), then To.
-    iCloud Hide My Email keeps the hidden address in To, so it comes through as is."""
+    """Who the store really sent this to, best first: the address in a forwarded block, then X-Original-To, then To,
+    then Gmail's X-Forwarded-For and Delivered-To (the inboxes it was forwarded through). iCloud Hide My Email keeps
+    the hidden address (the store account's email) in To; when that inbox forwards on to another Gmail, X-Forwarded-For
+    names the forwarding Gmail, which is yours and not the account the order was placed with, so To comes first."""
     out = []
-    for text in ((forwarded or {}).get("to"), msg["X-Original-To"],
-                 (str(msg["X-Forwarded-For"] or "").split() or [""])[0], msg["To"], msg["Delivered-To"]):
+    for text in ((forwarded or {}).get("to"), msg["X-Original-To"], msg["To"],
+                 (str(msg["X-Forwarded-For"] or "").split() or [""])[0], msg["Delivered-To"]):
         for a in ADDRESS.findall(str(text or "")):
             if a.lower() not in out:
                 out.append(a.lower())
@@ -881,6 +882,34 @@ def fetch_by_message_id(config, address, password, message_id):
                 if found:
                     return found
         return None
+
+
+RECIPIENT_HEADERS = "(UID BODY.PEEK[HEADER.FIELDS (TO X-ORIGINAL-TO X-FORWARDED-FOR DELIVERED-TO)])"
+
+
+def recipients_by_message_id(config, address, password, message_ids):
+    """original_recipients() of several emails by Message-ID, headers only, over one read-only sign-in: yields
+    (message_id, "a, b" or None when it isn't found)."""
+    imap = connect(config, address, password, timeout=30)
+    try:
+        boxes = [f for f, _ in folders(imap, config)]
+        for message_id in message_ids:
+            found = None
+            for folder in boxes:
+                if not folder or imap.select(folder, readonly=True)[0] != "OK":
+                    continue
+                uid = uid_for_message_id(imap, message_id)
+                if not uid:
+                    continue
+                status, data = imap.uid("FETCH", uid, RECIPIENT_HEADERS)
+                for part in data or []:
+                    if status == "OK" and isinstance(part, tuple):
+                        found = original_recipients(email.message_from_bytes(part[1], policy=policy.default))
+                if found is not None:
+                    break
+            yield message_id, found
+    finally:
+        _close(imap)
 
 
 def fetch_many(config, address, password, message_ids):
