@@ -47,8 +47,11 @@ Most providers want an <b>app password</b>, a code made just for mail apps, inst
 <button>Check and add</button>
 {% if ms_ok %}<button formaction="/setup/inbox/microsoft" formnovalidate class="ghost" id="ms-signin">Sign in with Microsoft</button>{% endif %}
 </form>
+{% if not ms_ok %}<details class="small"><summary class="muted" style="cursor:pointer">Have a Microsoft app ID?</summary>
+<form method="post" action="/setup/microsoft-app" style="margin-top:8px"><input name="client_id" placeholder="Application (client) ID" size="38" autocomplete="off"><button>Turn on Sign in with Microsoft</button></form>
+</details>{% endif %}
 <p class="muted">The password is checked with your mail server, then saved only on this computer, locked with your card key. Your mail never leaves this computer.
-For Outlook, Hotmail and Live addresses Microsoft is turning off app passwords{% if ms_ok %}, so use Sign in with Microsoft{% else %}; if yours is refused, add a Gmail or other inbox that forwards to it{% endif %}.
+For Outlook, Hotmail and Live addresses Microsoft is turning off app passwords{% if ms_ok %}, so press Sign in with Microsoft (no password needed, the address fills in by itself){% else %}; if yours is refused, add a Gmail or other inbox that forwards to it{% endif %}.
 With Auto and an address on your own domain, only the domain (never the address) is looked up to find its server.</p>
 <script>
 (function () {
