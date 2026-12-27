@@ -95,8 +95,9 @@ def _words(q):
 def _visible(path, on_phone):
     if not on_phone:
         return path != "/m/app"
-    from .mobile import PHONE_BLOCKED
-    return not path.split("#")[0].startswith(PHONE_BLOCKED)
+    from .mobile import PHONE_ALLOWED_PAGES, PHONE_BLOCKED
+    path = path.split("#")[0]
+    return path in PHONE_ALLOWED_PAGES or not path.startswith(PHONE_BLOCKED)
 
 
 def pages(q, on_phone=False, limit=8):

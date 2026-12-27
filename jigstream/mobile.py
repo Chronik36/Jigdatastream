@@ -40,6 +40,8 @@ PHONE_BLOCKED_ENDPOINTS = {"cards_reveal", "storeaccounts.reveal"}
 # Inside a blocked path but fine from a phone: sending the (scrubbed) logs, without browsing them, and
 # "Sync banks now" on the Bank page (it only pulls new charges; keys and bank links stay Mac-only).
 PHONE_ALLOWED = {"send_logs_page", "send_logs", "bank.plaid_sync"}
+# Pages under a blocked path that a phone may open, so the phone menu and Search can show them.
+PHONE_ALLOWED_PAGES = ("/logs/send",)
 failures = {}  # ip -> [times of recent failed sign-ins]
 
 

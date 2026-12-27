@@ -338,6 +338,8 @@ def test_phone_can_send_logs_but_not_read_them(app, monkeypatch):
     c = phone(app)
     pair(c)
     assert 'href="/logs/send"' in c.get("/m/app").get_data(as_text=True)
+    home = c.get("/").get_data(as_text=True)
+    assert 'href="/logs/send" title="Send logs"' in home and 'href="/logs" title="Logs"' not in home
     page = c.get("/logs/send").get_data(as_text=True)
     assert "What went wrong?" in page and 'href="/logs?file=' not in page
     for path in ("/logs", "/logs/download"):
