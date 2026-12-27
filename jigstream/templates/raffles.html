@@ -20,7 +20,7 @@
 .d{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .d.timer{font-weight:700;color:var(--accent)}.d.soon{color:var(--orange,#f59e0b)}.d.urgent{color:var(--red,#ef4444)}
 .s{font-size:11px;padding:2px 9px;border-radius:999px;white-space:nowrap;border:1px solid currentColor}
-.s.tobuy,.s.due,.s.open{color:var(--orange,#f59e0b)}.s.bought{color:var(--green)}.s.missed{color:var(--muted)}
+.s.tobuy,.s.due,.s.open{color:var(--orange,#f59e0b)}.s.bought{color:var(--green)}.s.missed{color:var(--muted)}.s.orderonly{color:var(--orange,#f59e0b)}a.rc{color:inherit;text-decoration:none}
 .s.st-ordered{color:var(--accent)}.s.st-in-transit,.s.st-out-for-delivery{color:var(--orange,#f59e0b)}.s.st-delivery-problem{color:var(--red,#ef4444)}
 .s.go{cursor:pointer}.s.go:hover{background:var(--accent-soft)}
 .rc.bought .t,.rc.missed .t{opacity:.7}
@@ -64,13 +64,14 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
 
 {% macro when(w) -%}
   {%- if w.status == 'due' and w.deadline %}<span class="d timer" data-public data-left="{{w.deadline}}"></span>
+  {%- elif w.status == 'orderonly' %}<span class="d" data-public>Ordered {{ w.received[5:10]|replace('-', '/') if w.received else '' }}</span>
   {%- elif w.status == 'missed' %}<span class="d" data-public>Ended {{ w.deadline[5:10]|replace('-', '/') if w.deadline else '' }}</span>
   {%- else %}<span class="d" data-public>Won {{ w.received[5:10]|replace('-', '/') if w.received else '' }}</span>{% endif %}
 {%- endmacro %}
 {# a bought win with an order says how far it got; with tracking, tapping the badge opens the carrier's page #}
 {% macro status(w) -%}<span class="s {{w.status}}{% if w.stage %} st-{{ w.stage|lower|replace(' ', '-') }}{% endif %}{% if w.track %} go{% endif %}"
   {%- if w.track %} data-track="{{w.track}}" title="Open the carrier's tracking page"{% endif %} data-public>
-  {{- w.stage or {'due': 'To buy', 'open': 'To buy', 'bought': 'Bought', 'missed': 'Missed'}[w.status] }}{% if w.track %} ↗{% endif %}</span>{%- endmacro %}
+  {{- w.stage or {'due': 'To buy', 'open': 'To buy', 'bought': 'Bought', 'missed': 'Missed', 'orderonly': 'No win'}[w.status] }}{% if w.track %} ↗{% endif %}</span>{%- endmacro %}
 
 {% if by == 'product' %}<div class="rl">
 {% for head, kind, subs in groups %}{% set ws = subs[0][1] %}{% set st, soon, words = summary(ws) %}
@@ -84,15 +85,16 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
 {% elif by == 'base' %}
 {% if not has_bases %}<p class="muted rnote">No base addresses yet. Add your bases on <a href="/bases">Base addresses</a> and wins group by where their packages go.</p>{% endif %}
 {# one section per base address, its products folded like the product view: tap a product to see each account's win #}
-{% for head, full, subs in groups %}{% set n = subs|map(attribute='1')|map('length')|sum %}
-<div class="rsec" title="{{full}}">{{head}} · {{n}} win{{'s' if n != 1}}</div><div class="rl">
+{% for head, full, subs in groups %}{% set all = subs|map(attribute='1')|sum(start=[]) %}{% set k = all|selectattr('status', 'equalto', 'orderonly')|list|length %}{% set n = all|length - k %}
+<div class="rsec" title="{{full}}">{{head}} · {{n}} win{{'s' if n != 1}}{% if k %} · {{k}} order{{'s' if k != 1}} with no win{% endif %}</div><div class="rl">
 {% for prod, ws in subs %}{% set st, soon, words = summary(ws) %}
 <details class="rp">
   <summary><span class="t" data-public title="{{prod}}">{{ short(prod) }}</span>
     {% if soon %}<span class="d timer" data-public data-left="{{soon}}"></span>{% else %}<span class="d" data-public>{{ws|length}} win{{'s' if ws|length != 1}}</span>{% endif %}
     <span class="s {{st}}">{{words}}</span></summary>
-  <div class="in">{% for w in ws %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">
-    <span class="t">{{w.account or "(no address)"}}{% if w.for_other %} <span class="fortag">{{w.for_other|whose}}</span>{% endif %}</span>{{ when(w) }}{{ status(w) }}</button>{% endfor %}</div>
+  <div class="in">{% for w in ws %}{% if w.status == 'orderonly' %}{# a Target order of this product that no win email was found for #}<a class="rc orderonly" href="/review?src=order&name={{w.order_id}}" title="Target order {{w.order_number}}: no win email found for this account">
+    <span class="t">{{w.account or "(no address)"}}</span>{{ when(w) }}{{ status(w) }}</a>{% else %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">
+    <span class="t">{{w.account or "(no address)"}}{% if w.for_other %} <span class="fortag">{{w.for_other|whose}}</span>{% endif %}</span>{{ when(w) }}{{ status(w) }}</button>{% endif %}{% endfor %}</div>
 </details>{% endfor %}</div>{% endfor %}
 {% else %}
 {% for head, note, subs in groups %}<div class="rsec">{{head}}</div><div class="rl">

@@ -551,3 +551,30 @@ def test_by_base_without_bases_points_to_the_bases_page(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     page = create_app(str(tmp_path / "t.db")).test_client().get("/raffles?by=base").get_data(as_text=True)
     assert 'href="/bases"' in page and "Not matched to a base" in page
+
+
+def test_by_base_shows_orders_with_no_win_and_how_many_arrived(tmp_path, monkeypatch):
+    from jigstream import bases
+    con = db.connect(str(tmp_path / "t.db"))
+    full = "Pokémon Trading Card Game: Unova Made Up Poster Collection"
+    _order(con, "fake.alias01@icloud.com", "9000000001", "2025-12-04", full, status="delivered")
+    _order(con, "fake.alias02@icloud.com", "9000000002", "2025-12-04", full, status="shipped")
+    _order(con, "fake.alias09@outlook.example", "9000000009", "2025-12-04", full)  # its win email never read
+    _order(con, "fake.alias08@outlook.example", "9000000008", "2025-12-04", full, status="cancelled")  # cancelled: left out
+    _order(con, "fake.alias07@outlook.example", "9000000007", "2025-10-01", full)  # long before the drawing: not this one
+    _order(con, "fake.alias06@outlook.example", "9000000006", "2025-12-04", "Made Up Other Thing")  # another product
+    con.execute("UPDATE tracked_orders SET shipping_address = '123 Main St, Austin, TX 78701'")
+    assert bases.save(con, {"name": "Home", "line1": "123 Main St", "city": "Austin", "state": "TX", "zip": "78701"}) == ""
+    rafflewins.save(con, [rafflewins.parse_win(win_email(to=f"fake.alias0{i}@icloud.com", mid=f"<win{i}@example.com>",
+                                                          href="https://example.com/x")) for i in (1, 2)])
+    rafflewins.match_orders(con)
+    wins = rafflewins.rows(con, show="bought")
+    stray = rafflewins.stray_orders(con, wins)
+    assert [o["order_number"] for o in stray] == ["9000000009"]
+    [(name, _, [(prod, ws)])] = rafflewins.by_base(con, wins, stray)
+    assert name == "Home" and len(ws) == 3
+    assert rafflewins.summary(ws)[2] == "All 2 bought · 1 delivered · 1 with no win"
+    monkeypatch.chdir(tmp_path)
+    page = create_app(str(tmp_path / "t.db")).test_client().get("/raffles?show=bought&by=base").get_data(as_text=True)
+    assert "Home · 2 wins · 1 order with no win" in page and "No win" in page
+    assert "/review?src=order&amp;name=" in page or "/review?src=order&name=" in page
