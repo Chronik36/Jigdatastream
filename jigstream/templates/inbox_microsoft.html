@@ -1,20 +1,30 @@
 {% extends "base.html" %}{% block body %}
 <div style="max-width:560px;margin:4vh auto 0" class="panel">
 <h2>Sign in with Microsoft</h2>
-<p>To let BotTrack read <b>{{address}}</b>, open <a href="{{s.url}}" target="_blank" rel="noopener">{{s.url}}</a> on this computer or your phone,
+{% if browser %}
+<p>{% if opened %}Microsoft's sign-in page opened in your browser.{% else %}Open Microsoft's sign-in page in your browser.{% endif %}
+Sign in to {% if address %}<b>{{address}}</b>{% else %}the Outlook or Hotmail account{% endif %} and allow BotTrack to read mail.</p>
+<p><a class="btn" href="{{browser.url}}" target="_blank" rel="noopener">{{"Open it again" if opened else "Open Microsoft sign-in"}}</a></p>
+{% else %}
+<p>To let BotTrack read {% if address %}<b>{{address}}</b>{% else %}your Outlook or Hotmail inbox{% endif %}, open <a href="{{s.url}}" target="_blank" rel="noopener">{{s.url}}</a> on this computer or your phone,
 sign in to that account, and type this code:</p>
 <p style="font-size:2em;font-family:ui-monospace,Menlo,monospace;letter-spacing:.15em;margin:.3em 0" data-copy="{{s.code}}">{{s.code}}</p>
-<p class="muted">Then allow BotTrack to read mail. This page moves on by itself once you're done. BotTrack keeps only a sign-in token, locked on this computer; it never sees your password.</p>
-<p id="ms-state" class="muted">Waiting for you to sign in…</p>
-<p><a href="{{url_for('setup')}}#inboxes">Cancel</a></p>
+<p class="muted">Then allow BotTrack to read mail.</p>
+{% endif %}
+<p id="ms-state" class="muted">Waiting for you to sign in… This page moves on by itself.</p>
+<p class="muted small">BotTrack keeps only a sign-in token, locked on this computer; it never sees your password.</p>
+<p><a href="{{url_for('setup')}}#inboxes">Cancel</a>{% if browser %} ·
+<form method="post" action="/setup/inbox/microsoft" style="display:inline"><input type="hidden" name="address" value="{{address}}"><input type="hidden" name="way" value="code"><button class="ghost" style="padding:0;border:0;background:none;color:var(--accent);cursor:pointer;font:inherit">Use a code on another device instead</button></form>{% endif %}</p>
 </div>
 <script>
 (function () {
-  var device = {{s.device|tojson}}, every = {{(s.interval or 5) * 1000}}, state = document.getElementById('ms-state');
+  var state = document.getElementById('ms-state');
+  {% if browser %}var url = '/setup/inbox/microsoft/check', key = 'state', value = {{browser.state|tojson}}, every = 2000;
+  {% else %}var url = '/setup/inbox/microsoft/poll', key = 'device', value = {{s.device|tojson}}, every = {{(s.interval or 5) * 1000}};{% endif %}
   function poll() {
     var body = new FormData();
-    body.append('device', device);
-    fetch('/setup/inbox/microsoft/poll', {method: 'POST', body: body}).then(function (r) { return r.json(); }).then(function (d) {
+    body.append(key, value);
+    fetch(url, {method: 'POST', body: body}).then(function (r) { return r.json(); }).then(function (d) {
       if (d.state === 'done') { location.href = d.next; return; }
       if (d.state === 'failed') { state.textContent = d.error + ' Go back to Setup to try again.'; return; }
       setTimeout(poll, every);

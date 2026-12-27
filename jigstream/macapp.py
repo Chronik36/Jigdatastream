@@ -313,7 +313,7 @@ def main():
     # Wi-Fi need BotTrack listening on the network. jigstream/mobile.py checks every request.
     phones = os.environ.get("PHONE_ACCESS") == "1"
     host = "0.0.0.0" if phones and os.environ.get("PHONE_ALLOW_LAN") == "1" else "127.0.0.1"
-    app.config.update(PORT=port, BIND_HOST=host, PHONE_LINK=True)
+    app.config.update(PORT=port, BIND_HOST=host, PHONE_LINK=True, OPEN_BROWSER=True)
     threading.Thread(target=lambda: app.run(host=host, port=port, debug=False, use_reloader=False),
                      daemon=True).start()
     from . import peersync, tunnel

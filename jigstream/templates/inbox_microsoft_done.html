@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BotTrack</title>
+<style>body{font:16px -apple-system,system-ui,sans-serif;background:#111;color:#eee;display:flex;align-items:center;justify-content:center;min-height:90vh;margin:0}
+div{max-width:440px;padding:28px;border:1px solid #333;border-radius:12px;background:#1a1a1a}h2{margin-top:0}.bad{color:#f87171}</style></head>
+<body><div>{% if error %}<h2>Sign-in didn't finish</h2><p class="bad">{{error}}</p><p>Go back to BotTrack and try again from Setup.</p>
+{% else %}<h2>Outlook connected</h2><p>BotTrack can now read <b>{{address}}</b>. You can close this tab and go back to BotTrack.</p>{% endif %}</div></body></html>
