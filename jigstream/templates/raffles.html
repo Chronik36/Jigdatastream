@@ -38,10 +38,11 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
 </style>
 
 <div class="rh"><h2>Raffle wins</h2>
-  <select onchange="location.href='/raffles?show={{show}}' + (this.value ? '&by=' + this.value : '')" title="Group by">
+  <select onchange="location.href='/raffles?show=' + (this.value == 'base' && '{{show}}' == 'all' ? 'bought' : '{{show}}') + (this.value ? '&by=' + this.value : '')" title="Group by">
     <option value="" {{'selected' if by == 'product'}}>By product</option>
     <option value="date" {{'selected' if by == 'date'}}>By deadline</option>
-    <option value="account" {{'selected' if by == 'account'}}>By account</option></select>
+    <option value="account" {{'selected' if by == 'account'}}>By account</option>
+    <option value="base" {{'selected' if by == 'base'}}>By base address</option></select>
   <form method="post" action="/raffles/scan"><button {{'disabled' if state.running or not inboxes}}>{{ 'Scanning…' if state.running else 'Scan' }}</button></form>
   <div class="rmore" id="rmenu"><button type="button" class="ghost" title="More">⋯</button><div>
     <a href="/raffles/export.csv?show={{show}}">Export CSV</a>
@@ -80,6 +81,19 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
   <div class="in">{% for w in ws %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">
     <span class="t">{{w.account or "(no address)"}}{% if w.for_other %} <span class="fortag">{{w.for_other|whose}}</span>{% endif %}</span>{{ when(w) }}{{ status(w) }}</button>{% endfor %}</div>
 </details>{% endfor %}</div>
+{% elif by == 'base' %}
+{% if not has_bases %}<p class="muted rnote">No base addresses yet. Add your bases on <a href="/bases">Base addresses</a> and wins group by where their packages go.</p>{% endif %}
+{# one section per base address, its products folded like the product view: tap a product to see each account's win #}
+{% for head, full, subs in groups %}{% set n = subs|map(attribute='1')|map('length')|sum %}
+<div class="rsec" title="{{full}}">{{head}} · {{n}} win{{'s' if n != 1}}</div><div class="rl">
+{% for prod, ws in subs %}{% set st, soon, words = summary(ws) %}
+<details class="rp">
+  <summary><span class="t" data-public title="{{prod}}">{{ short(prod) }}</span>
+    {% if soon %}<span class="d timer" data-public data-left="{{soon}}"></span>{% else %}<span class="d" data-public>{{ws|length}} win{{'s' if ws|length != 1}}</span>{% endif %}
+    <span class="s {{st}}">{{words}}</span></summary>
+  <div class="in">{% for w in ws %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">
+    <span class="t">{{w.account or "(no address)"}}{% if w.for_other %} <span class="fortag">{{w.for_other|whose}}</span>{% endif %}</span>{{ when(w) }}{{ status(w) }}</button>{% endfor %}</div>
+</details>{% endfor %}</div>{% endfor %}
 {% else %}
 {% for head, note, subs in groups %}<div class="rsec">{{head}}</div><div class="rl">
 {% for sub, ws in subs %}{% for w in ws %}<button type="button" class="rc {{w.status}}" data-win="{{w.id}}">

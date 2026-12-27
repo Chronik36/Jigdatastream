@@ -474,6 +474,70 @@ def grouped(wins, by="product"):
     return out
 
 
+def win_bases(con, wins):
+    """{win id: base id or None}: the base address (bases.py) each win's package goes to. Where its order shipped;
+    else the home of the bot profile that checked it out; else the profile with the win's account email; else where
+    that account's latest Target order shipped (Target ships to the account's first address)."""
+    from . import bases
+    res = bases.Resolver(con)
+    if not res.bases:
+        return {w["id"]: None for w in wins}
+    ship = {}
+    ids = [w["order_id"] for w in wins if w.get("order_id")]
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for o in con.execute("SELECT id, shipping_address FROM tracked_orders"
+                             f" WHERE id IN ({','.join('?' * len(part))})", part):
+            ship[o["id"]] = o["shipping_address"]
+    profile_of = {}
+    cids = [w["checkout_id"] for w in wins if w.get("checkout_id")]
+    for i in range(0, len(cids), 500):
+        part = cids[i:i + 500]
+        for c in con.execute(f"SELECT id, profile FROM checkouts WHERE id IN ({','.join('?' * len(part))})", part):
+            profile_of[c["id"]] = c["profile"]
+    by_email = {}
+    for p in con.execute("SELECT name, email FROM profiles WHERE COALESCE(email, '') <> ''"):
+        by_email.setdefault(p["email"].strip().lower(), p["name"])
+    last = {}
+    for o in con.execute("SELECT lower(recipient_email) AS e, shipping_address FROM tracked_orders"
+                         " WHERE COALESCE(recipient_email, '') <> '' AND COALESCE(shipping_address, '') <> ''"
+                         " AND lower(COALESCE(retailer, '')) LIKE '%target%' ORDER BY order_date"):
+        last[o["e"]] = o["shipping_address"]  # newest wins
+    out = {}
+    for w in wins:
+        acct = (w.get("account") or "").strip().lower()
+        b = res(ship.get(w.get("order_id")))
+        if b is None and w.get("checkout_id"):
+            b = res.of_profile(profile_of.get(w["checkout_id"]))
+        if b is None and acct in by_email:
+            b = res.of_profile(by_email[acct])
+        if b is None and acct in last:
+            b = res(last[acct])
+        out[w["id"]] = b
+    return out
+
+
+def by_base(con, wins):
+    """[(base name, base address, [(product heading, [win, ...])])], one section per base address (most wins first),
+    the wins nobody could tie to a base last."""
+    from . import bases
+    names = {b["id"]: b for b in bases.listing(con)}
+    where = win_bases(con, wins)
+    heads = products(wins)
+    sec = {}
+    for w in wins:
+        b = where.get(w["id"])
+        sec.setdefault(b if b in names else None, {}).setdefault(heads[w["id"]], []).append(w)
+    order = lambda ws: sorted(ws, key=lambda w: (w["deadline"] or "9999", w["account"]))
+    out = []
+    for b, prods in sorted(sec.items(), key=lambda kv: (kv[0] is None, -sum(len(v) for v in kv[1].values()),
+                                                        names[kv[0]]["name"].lower() if kv[0] in names else "")):
+        subs = sorted(prods.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        name, full = (names[b]["name"], names[b]["full"]) if b in names else ("Not matched to a base", "")
+        out.append((name, full, [(h, order(ws)) for h, ws in subs]))
+    return out
+
+
 # What a win's card opens to (everything that isn't product, date and status).
 SHEET_FIELDS = ("id", "product", "product_full", "type", "account", "first_name", "received", "deadline", "deadline_text",
                 "status", "bought", "order_id", "order_number", "order_status", "checkout_id", "checkout_bot", "tcin",
@@ -1083,14 +1147,15 @@ def _blueprint():
         everything = rows(c)
         wins = [w for w in everything if show == "all" or w["status"] == show
                 or (show == "tobuy" and w["status"] in ("due", "open")) or (show == "others" and w["for_other"])]
-        by = request.args.get("by") if request.args.get("by") in ("date", "account") else "product"
-        groups = grouped(wins, by)
+        by = request.args.get("by") if request.args.get("by") in ("date", "account", "base") else "product"
+        groups = by_base(c, wins) if by == "base" else grouped(wins, by)
         counts = {k: sum(1 for w in everything if w["status"] == k) for k in ("due", "open", "bought", "missed")}
         counts["tobuy"] = counts["due"] + counts["open"]
         counts["others"] = sum(1 for w in everything if w["for_other"])
         soonest = min((w["deadline"] for w in everything if w["status"] == "due"), default="")
         return render_template("raffles.html", groups=groups, by=by, show=show, counts=counts, total=len(everything),
                                accounts=len({w["account"] for w in everything}), soonest=soonest, state=state,
+                               has_bases=by != "base" or any(full for _, full, _ in groups),
                                inboxes=len(Config.from_env().accounts),
                                summary=summary, short=short_title, now=datetime.now(timezone.utc))
 
