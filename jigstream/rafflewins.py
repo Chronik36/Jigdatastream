@@ -517,11 +517,60 @@ def win_bases(con, wins):
     return out
 
 
-def by_base(con, wins):
+def stray_orders(con, wins):
+    """Target orders of these wins' products that no win is linked to: bought on an account whose win email was
+    never read, or one the matcher missed. Each comes back shaped like a win (status "orderonly", id "o<order id>")
+    so it can stand beside the wins in its product and base, and the counts add up to what was really bought."""
+    heads = products(wins)
+    windows = {}
+    for w in wins:
+        if w.get("status") == "orderonly":
+            continue
+        start = _day(w["received"], -1) if w.get("received") else ""
+        end = _day(w["deadline"], 1) if w.get("deadline") else (_day(w["received"], 8) if w.get("received") else "")
+        if not start or not end:
+            continue
+        a, b = windows.get(heads[w["id"]], (start, end))
+        windows[heads[w["id"]]] = (min(a, start), max(b, end))
+    if not windows:
+        return []
+    try:
+        found = con.execute("SELECT id, order_number, order_date, last_email_date, items, shipping_status,"
+                            " recipient_email, tracking_number, tracking_url, carrier FROM tracked_orders"
+                            " WHERE lower(COALESCE(retailer, '')) LIKE '%target%'").fetchall()
+    except Exception:
+        return []
+    linked = {r[0] for r in con.execute("SELECT order_id FROM raffle_wins WHERE order_id IS NOT NULL")}
+    out = []
+    for o in found:
+        if o["id"] in linked or (o["shipping_status"] or "") in CANCELLED:
+            continue
+        placed = (o["order_date"] or o["last_email_date"] or "")[:10]
+        if not placed:
+            continue
+        try:
+            items = json.loads(o["items"] or "[]")
+        except ValueError:
+            items = []
+        names = [(it.get("name") or "") if isinstance(it, dict) else str(it) for it in items]
+        head = next((h for h, (a, b) in windows.items() if a <= placed <= b
+                     and any(name_score(h, n) > 0.6 for n in names)), None)
+        if head is None:
+            continue
+        out.append({"id": f"o{o['id']}", "order_id": o["id"], "checkout_id": None, "account": o["recipient_email"] or "",
+                    "product": head, "type": "", "status": "orderonly", "received": placed, "deadline": "",
+                    "order_number": o["order_number"] or "", "order_status": o["shipping_status"] or "",
+                    "stage": "", "track": None,
+                    "for_other": None})
+    return out
+
+
+def by_base(con, wins, extra=()):
     """[(base name, base address, [(product heading, [win, ...])])], one section per base address (most wins first),
-    the wins nobody could tie to a base last."""
+    the wins nobody could tie to a base last. extra: stray_orders rows, placed by their order's ship-to."""
     from . import bases
     names = {b["id"]: b for b in bases.listing(con)}
+    wins = list(wins) + list(extra)
     where = win_bases(con, wins)
     heads = products(wins)
     sec = {}
@@ -551,6 +600,13 @@ def short_title(title):
 
 def summary(wins):
     """(status, soonest deadline, words) for a product card: to buy wins first, then all bought, then missed."""
+    stray = sum(1 for w in wins if w["status"] == "orderonly")  # orders with no win (stray_orders)
+    if stray:
+        wins = [w for w in wins if w["status"] != "orderonly"]
+        if not wins:
+            return "orderonly", "", f"{stray} order{'s' if stray != 1 else ''}, no win"
+        st, soon, words = summary(wins)
+        return st, soon, f"{words} · {stray} with no win"
     tobuy = [w for w in wins if w["status"] in ("due", "open")]
     bought = sum(1 for w in wins if w["status"] == "bought")
     if tobuy:
@@ -562,7 +618,9 @@ def summary(wins):
         if len(stages) == 1 and "" not in stages:  # every order at the same step: say it ("All 3 delivered")
             st = stages.pop()
             return "bought", "", st if len(wins) == 1 else f"All {len(wins)} {st.lower()}"
-        return "bought", "", "Bought" if len(wins) == 1 else f"All {len(wins)} bought"
+        arrived = sum(1 for w in wins if w.get("stage") == "Delivered")
+        words = "Bought" if len(wins) == 1 else f"All {len(wins)} bought"
+        return "bought", "", words + (f" · {arrived} delivered" if arrived else "")
     return "missed", "", f"{bought} bought · {len(wins) - bought} missed" if bought else "Missed"
 
 
@@ -1148,7 +1206,7 @@ def _blueprint():
         wins = [w for w in everything if show == "all" or w["status"] == show
                 or (show == "tobuy" and w["status"] in ("due", "open")) or (show == "others" and w["for_other"])]
         by = request.args.get("by") if request.args.get("by") in ("date", "account", "base") else "product"
-        groups = by_base(c, wins) if by == "base" else grouped(wins, by)
+        groups = by_base(c, wins, stray_orders(c, wins)) if by == "base" else grouped(wins, by)
         counts = {k: sum(1 for w in everything if w["status"] == k) for k in ("due", "open", "bought", "missed")}
         counts["tobuy"] = counts["due"] + counts["open"]
         counts["others"] = sum(1 for w in everything if w["for_other"])
