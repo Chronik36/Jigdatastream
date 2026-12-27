@@ -1044,10 +1044,9 @@ def _blueprint():
         counts["tobuy"] = counts["due"] + counts["open"]
         counts["others"] = sum(1 for w in everything if w["for_other"])
         soonest = min((w["deadline"] for w in everything if w["status"] == "due"), default="")
-        info = {w["id"]: {k: w.get(k) for k in SHEET_FIELDS} for w in wins}
         return render_template("raffles.html", groups=groups, by=by, show=show, counts=counts, total=len(everything),
                                accounts=len({w["account"] for w in everything}), soonest=soonest, state=state,
-                               tsv=export(wins, "\t"), inboxes=len(Config.from_env().accounts), info=info,
+                               inboxes=len(Config.from_env().accounts),
                                summary=summary, short=short_title, now=datetime.now(timezone.utc))
 
     @bp.post("/raffles/scan")
@@ -1100,6 +1099,16 @@ def _blueprint():
     def set_order(win_id):
         link_order(con(), win_id, request.form.get("order_id", type=int))
         return jsonify(ok=True) if request.headers.get("X-Requested-With") else redirect(request.referrer or "/raffles")
+
+    @bp.get("/raffles/<int:win_id>/info")
+    def win_info(win_id):
+        w = next((w for w in rows(con()) if w["id"] == win_id), None)
+        return (jsonify({k: w.get(k) for k in SHEET_FIELDS}), 200) if w else (jsonify(error="not found"), 404)
+
+    @bp.get("/raffles/export.tsv")
+    def export_tsv():
+        return Response(export(rows(con(), request.args.get("show", "all")), "\t"), mimetype="text/plain",
+                        headers={"Cache-Control": "no-store"})
 
     @bp.get("/raffles/export.csv")
     def export_csv():

@@ -44,7 +44,7 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
   <div class="rmore" id="rmenu"><button type="button" class="ghost" title="More">⋯</button><div>
     <a href="/raffles/export.csv?show={{show}}">Export CSV</a>
     <button type="button" id="rw-copy">Copy for Google Sheets</button></div></div>
-  <textarea class="tsv" id="rw-tsv" readonly>{{tsv}}</textarea>
+  <textarea class="tsv" id="rw-tsv" readonly></textarea>
 </div>
 
 <div class="rf">
@@ -110,11 +110,11 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
     <button type="button" id="rs-save" style="display:none">Save</button>
   </div>
 </dialog>
-<script type="application/json" id="rw-info">{{ info|tojson }}</script>
 
 <script>
 (function(){
-  var info = JSON.parse(document.getElementById("rw-info").textContent);
+  // A win's details load when you tap it: with a thousand wins, sending them all made the page too heavy for a phone.
+  function info(id){ return fetch("/raffles/" + id + "/info").then(function(r){ if (!r.ok) throw 0; return r.json(); }); }
   function left(iso){
     var s = Math.floor((new Date(iso) - Date.now()) / 1000);
     if (s <= 0) return ["Time's up", "d"];
@@ -183,9 +183,9 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
       box.appendChild(none);
     });
   }
-  document.querySelectorAll("[data-win]").forEach(function(el){ el.onclick = function(){ open(info[el.dataset.win]); }; });
+  document.querySelectorAll("[data-win]").forEach(function(el){ el.onclick = function(){ info(el.dataset.win).then(open); }; });
   var asked = new URLSearchParams(location.search).get("win");  // a win picked in Search opens straight away
-  if (asked && info[asked]) open(info[asked]);
+  if (asked) info(asked).then(open).catch(function(){});
   document.getElementById("rs-close").onclick = function(){ dlg.close(); };
   document.getElementById("rs-mine").onclick = function(){
     post("/raffles/" + cur.id + "/mine", {mine: cur.for_other ? "1" : "0"}).then(function(){ location.reload(); });
@@ -208,8 +208,11 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
   var copy = document.getElementById("rw-copy");
   copy.onclick = function(e){
     e.stopPropagation();
-    var box = document.getElementById("rw-tsv"), text = box.value;
-    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).catch(function(){ box.select(); document.execCommand("copy"); })
+    var box = document.getElementById("rw-tsv");
+    fetch("/raffles/export.tsv?show={{show}}").then(function(r){ return r.text(); }).then(function(text){
+      box.value = text;
+      return (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).catch(function(){ box.select(); document.execCommand("copy"); });
+    })
       .then(function(){ copy.textContent = "Copied: paste into A1"; setTimeout(function(){ copy.textContent = "Copy for Google Sheets"; }, 2500); });
   };
   {% if state.running %}var poll = setInterval(function(){
