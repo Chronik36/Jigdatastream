@@ -150,18 +150,22 @@ def _setup(con):
 
 
 def repair_recipients(con, config, limit=2000):
-    """Orders read before To came ahead of X-Forwarded-For got your own forwarding Gmail as the address the store
-    sent them to (Hide My Email mail that one Gmail forwards on to another), so raffle wins, "Not my order" by
-    account email and cancels by address couldn't find them. Re-reads the recipient headers of one email per
-    such order (read-only, headers only) and keeps the store account's address. Each order is checked once.
-    Returns how many changed."""
+    """Orders read before To came ahead of X-Forwarded-For got the first forwarding address as the one the store
+    sent them to: your own forwarding Gmail, or the catch-all address on your domain that Hide My Email forwards to
+    (X-Forwarded-For "<catch-all> <synced Gmail>"). So raffle wins, "Not my order" by account email and cancels by
+    address couldn't find them. Re-reads the recipient headers of one email per such order (read-only, headers
+    only) and keeps the store account's address from To. Checked: orders sent to one of your inboxes, and every
+    Target order (Hide My Email ones are where catch-alls show up). Each order is checked once (recipient_checked
+    2; 1 was the inbox-only check, so those get one more look). Returns how many changed."""
     from .mail import recipients_by_message_id
     mine = {a.lower() for a, _ in config.accounts}
     if not mine:
         return 0
     marks = ",".join("?" * len(mine))
-    todo = con.execute(f"SELECT id, account, message_ids FROM tracked_orders WHERE COALESCE(recipient_checked, 0) = 0"
-                       f" AND lower(COALESCE(recipient_email, '')) IN ({marks}) LIMIT ?", (*mine, limit)).fetchall()
+    todo = con.execute(f"SELECT id, account, message_ids, recipient_email FROM tracked_orders"
+                       f" WHERE COALESCE(recipient_checked, 0) < 2 AND (lower(COALESCE(recipient_email, '')) IN ({marks})"
+                       f" OR lower(COALESCE(retailer, '')) LIKE '%target%') LIMIT ?", (*mine, limit)).fetchall()
+    now = {row["id"]: (row["recipient_email"] or "").lower() for row in todo}
     by_inbox = {}
     for row in todo:
         try:
@@ -171,7 +175,7 @@ def repair_recipients(con, config, limit=2000):
         if ids:
             by_inbox.setdefault((row["account"] or "").lower(), []).append((row["id"], ids[0]))
         else:
-            con.execute("UPDATE tracked_orders SET recipient_checked = 1 WHERE id = ?", (row["id"],))
+            con.execute("UPDATE tracked_orders SET recipient_checked = 2 WHERE id = ?", (row["id"],))
     changed = 0
     for address, password in config.accounts:
         orders = by_inbox.get(address.lower())
@@ -183,12 +187,12 @@ def repair_recipients(con, config, limit=2000):
                 if found is None:
                     continue  # not in this inbox any more: try again next time
                 better = next((a for a in found.split(", ") if a and a not in mine), None)
-                if better:
-                    con.execute("UPDATE tracked_orders SET recipient_email = ?, recipient_checked = 1 WHERE id = ?",
+                if better and better != now[order_of[mid]]:
+                    con.execute("UPDATE tracked_orders SET recipient_email = ?, recipient_checked = 2 WHERE id = ?",
                                 (better, order_of[mid]))
                     changed += 1
                 else:
-                    con.execute("UPDATE tracked_orders SET recipient_checked = 1 WHERE id = ?", (order_of[mid],))
+                    con.execute("UPDATE tracked_orders SET recipient_checked = 2 WHERE id = ?", (order_of[mid],))
         except Exception as e:  # a sign-in problem leaves the rest for next time
             logger.warning("re-reading order recipients in %s stopped: %s", address, e)
         con.commit()
