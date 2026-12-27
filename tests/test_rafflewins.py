@@ -466,7 +466,8 @@ def test_orders_sent_to_a_forwarding_inbox_get_the_store_account_back(tmp_path, 
         con.execute("INSERT INTO tracked_orders (merge_key, retailer, account, recipient_email, message_ids)"
                     " VALUES (?, 'Target', 'me@example.com', ?, ?)", (f"target:{n}", to, json.dumps([mid])))
     seen = {"<a@x>": "fake.alias01@icloud.com, other.inbox@example.com, me@example.com",
-            "<b@x>": "other.inbox@example.com, me@example.com"}  # really sent to that inbox: kept
+            "<b@x>": "other.inbox@example.com, me@example.com",  # really sent to that inbox: kept
+            "<c@x>": "fake.alias09@icloud.com, me@example.com"}
     asked = []
     monkeypatch.setattr(mail, "recipients_by_message_id",
                         lambda config, a, p, ids: (asked.extend(ids) or [(i, seen.get(i)) for i in ids]))
@@ -474,7 +475,7 @@ def test_orders_sent_to_a_forwarding_inbox_get_the_store_account_back(tmp_path, 
     assert orderstore.repair_recipients(con, config) == 1
     got = [r[0] for r in con.execute("SELECT recipient_email FROM tracked_orders ORDER BY id")]
     assert got == ["fake.alias01@icloud.com", "other.inbox@example.com", "fake.alias09@icloud.com"]
-    assert sorted(asked) == ["<a@x>", "<b@x>"]
+    assert sorted(asked) == ["<a@x>", "<b@x>", "<c@x>"]
     asked.clear()
     orderstore.repair_recipients(con, config)  # each order is checked once
     assert asked == []
@@ -578,3 +579,28 @@ def test_by_base_shows_orders_with_no_win_and_how_many_arrived(tmp_path, monkeyp
     page = create_app(str(tmp_path / "t.db")).test_client().get("/raffles?show=bought&by=base").get_data(as_text=True)
     assert "Home · 2 wins · 1 order with no win" in page and "No win" in page
     assert "/review?src=order&amp;name=" in page or "/review?src=order&name=" in page
+
+
+def test_orders_saved_under_a_catch_all_forward_get_the_hide_my_email_alias_back(tmp_path, monkeypatch):
+    """Hide My Email forwards to a catch-all address on your own domain, which forwards on to the synced Gmail:
+    X-Forwarded-For names the catch-all, To keeps the alias the store account uses."""
+    import json
+    from email.message import EmailMessage
+    from types import SimpleNamespace
+    from jigstream import mail, orderstore
+    msg = EmailMessage()
+    msg["To"] = "Hide My Email <fake-alias.0x@icloud.com>"
+    msg["X-Forwarded-For"] = "made.up@catchall.example me@example.com"
+    msg["Delivered-To"] = "me@example.com"
+    assert mail.original_recipients(msg).split(", ")[0] == "fake-alias.0x@icloud.com"
+    con = db.connect(str(tmp_path / "t.db"))
+    orderstore.Store(con)
+    # saved before To came first, and already checked once by the inbox-only repair
+    con.execute("INSERT INTO tracked_orders (merge_key, retailer, account, recipient_email, message_ids, recipient_checked)"
+                " VALUES ('target:1', 'Target', 'me@example.com', 'made.up@catchall.example', ?, 1)", (json.dumps(["<d@x>"]),))
+    monkeypatch.setattr(mail, "recipients_by_message_id",
+                        lambda config, a, p, ids: [(i, mail.original_recipients(msg)) for i in ids])
+    config = SimpleNamespace(accounts=[("me@example.com", "pw")])
+    assert orderstore.repair_recipients(con, config) == 1
+    assert con.execute("SELECT recipient_email FROM tracked_orders").fetchone()[0] == "fake-alias.0x@icloud.com"
+    assert orderstore.repair_recipients(con, config) == 0
