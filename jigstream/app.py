@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from flask import Flask, Response, flash, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request, url_for
 
 from . import download_type
 from . import address as A
@@ -52,6 +52,9 @@ TRACK_URLS = {
 
 class StopSync(Exception):
     """Someone pressed Stop sync (or an update is installing): skip the steps after reading emails."""
+
+
+SLOW_PAGE_SECONDS = 2
 
 
 def create_app(db_path=None):
@@ -101,6 +104,20 @@ def create_app(db_path=None):
     app.register_blueprint(booktrain.bp)
     app.register_blueprint(search.bp)
     downloads.init_app(app)
+
+    # A page that takes a while names itself in the logs, so "the app is slow" points at a page (or shows the
+    # pages are quick and the wait is the phone link). Sending logs is how this reaches the developer.
+    @app.before_request
+    def _start_clock():
+        g.started = time.monotonic()
+
+    @app.after_request
+    def _slow_pages(resp):
+        took = time.monotonic() - g.get("started", time.monotonic())
+        if took >= SLOW_PAGE_SECONDS and not request.path.startswith(("/static/", "/m/api/")):
+            logger.warning("slow page: %s %s took %.1f s (%s)", request.method, request.path, took,
+                           "phone" if request.headers.get("Cf-Connecting-Ip") else "Mac")
+        return resp
 
     @app.context_processor
     def nav_flags():

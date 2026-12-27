@@ -6,6 +6,7 @@ currency fees or tax added at checkout), or a receipt you paid another way (PayP
 card you never imported). A receipt only counts as missing its charge when your imported statements
 cover its date, so receipts from before your first import are never flagged.
 """
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -81,19 +82,25 @@ def close_matches(con):
         "SELECT id, retailer AS name, order_number AS ref, COALESCE(order_date, substr(last_email_date, 1, 10)) AS day,"
         " total AS amount FROM tracked_orders WHERE total > 0"
         " AND COALESCE(shipping_status, '') NOT IN ('cancelled', 'not_an_order')")]
-    targets = [(k, t) for k, t in targets if (k, t["id"]) not in claimed
-               and not (k == "expense" and t["id"] in other_way) and bank._day(t["day"])]
+    # Every charge used to be checked against every receipt and order (millions of pairs once a whole mailbox and
+    # a year of statements are in, ~10 s per Financials page). Targets sorted by day: each charge only looks at
+    # the few within its date window, in their original order so ties pick the same one as before.
+    by_day = sorted((d, i, k, t) for i, (k, t, d) in enumerate(
+        (k, t, bank._day(t["day"])) for k, t in targets
+        if (k, t["id"]) not in claimed and not (k == "expense" and t["id"] in other_way)) if d)
+    days_only = [d for d, *_ in by_day]
     found = []
     for tx in con.execute("SELECT * FROM bank_transactions WHERE match_kind IS NULL AND COALESCE(match_how, '')"
                           " != 'ignored' AND amount > 0 AND pending = 0"):
         when = bank._day(tx["date"])
         if not when:
             continue
-        for kind, t in targets:
-            days = (when - bank._day(t["day"])).days
-            if (-bank.DAYS_BEFORE <= days <= bank.DAYS_AFTER and is_close(tx["amount"], t["amount"])
+        lo = bisect_left(days_only, when - timedelta(days=bank.DAYS_AFTER))
+        hi = bisect_right(days_only, when + timedelta(days=bank.DAYS_BEFORE))
+        for day, _, kind, t in sorted(by_day[lo:hi], key=lambda x: x[1]):
+            if (is_close(tx["amount"], t["amount"])
                     and (tx["id"], kind, t["id"]) not in rejected and bank.names_agree(tx["description"], t["name"])):
-                found.append((abs(days), abs(tx["amount"] - t["amount"]), tx["id"], kind, t))
+                found.append((abs((when - day).days), abs(tx["amount"] - t["amount"]), tx["id"], kind, t))
     out, used = {}, set()
     for _, _, tx_id, kind, t in sorted(found, key=lambda f: f[:2]):
         if tx_id not in out and (kind, t["id"]) not in used:
