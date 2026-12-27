@@ -474,3 +474,9 @@ def test_orders_sent_to_a_forwarding_inbox_get_the_store_account_back(tmp_path, 
     asked.clear()
     orderstore.repair_recipients(con, config)  # each order is checked once
     assert asked == []
+
+
+def test_card_with_wins_to_buy_still_counts_the_bought_ones():
+    ws = [{"status": "due", "deadline": "2031-12-05T16:00:00+00:00"}, {"status": "bought", "deadline": "2025-12-05"},
+          {"status": "bought", "deadline": "2025-12-05"}, {"status": "missed", "deadline": "2025-12-05"}]
+    assert rafflewins.summary(ws)[0::2] == ("tobuy", "1 to buy · 2 bought")

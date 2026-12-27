@@ -447,12 +447,13 @@ def short_title(title):
 def summary(wins):
     """(status, soonest deadline, words) for a product card: to buy wins first, then all bought, then missed."""
     tobuy = [w for w in wins if w["status"] in ("due", "open")]
+    bought = sum(1 for w in wins if w["status"] == "bought")
     if tobuy:
+        # an earlier drawing of the same product can be bought already: say so, or those wins look lost
         due = sorted(w["deadline"] for w in tobuy if w["deadline"])
-        return "tobuy", (due[0] if due else ""), f"{len(tobuy)} to buy"
+        return "tobuy", (due[0] if due else ""), f"{len(tobuy)} to buy" + (f" · {bought} bought" if bought else "")
     if all(w["status"] == "bought" for w in wins):
         return "bought", "", "Bought" if len(wins) == 1 else f"All {len(wins)} bought"
-    bought = sum(1 for w in wins if w["status"] == "bought")
     return "missed", "", f"{bought} bought · {len(wins) - bought} missed" if bought else "Missed"
 
 
