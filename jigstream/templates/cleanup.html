@@ -55,9 +55,9 @@ a payment, a win or your account are never moved. Spam is left alone. Nothing ch
 <p class="muted cnote" data-public>{{"{:,}".format(counts.emails)}} list emails, {{"{:,}".format(counts.cleanable)}} of them can go to Trash.</p>
 
 <form id="bulk" method="post" action="/cleanup/act" data-confirm="Unsubscribe from the ticked senders and move their list mail to Trash? Order, shipping, win and account emails stay.">
-<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<input type="hidden" name="csrf" value="{{csrf_token()}}"><input type="hidden" name="show" value="{{show}}"><input type="hidden" name="all" id="allfield" value="0">
 {% if rows %}<div class="cbar">
-  <label><input type="checkbox" id="pickall"> All</label>
+  <label><input type="checkbox" id="pickall"> All {{rows|length}}</label>
   <button name="do" value="both">Unsubscribe + clean up</button>
   <button name="do" value="unsub" class="ghost" data-confirm="Unsubscribe from the ticked senders? Their mail stays where it is.">Unsubscribe only</button>
   <button name="do" value="clean" class="ghost" data-confirm="Move the ticked senders' list mail to Trash? Order, shipping, win and account emails stay.">Clean up only</button>
@@ -104,8 +104,11 @@ a payment, a win or your account are never moved. Spam is left alone. Nothing ch
 {% endif %}
 
 <script>
+// "All" sends one flag instead of every box (a form with thousands of boxes is too big to send).
+const boxes = () => document.querySelectorAll('input[name=sender][form=bulk]');
 document.getElementById('pickall')?.addEventListener('change', e => {
-  document.querySelectorAll('input[name=sender][form=bulk]').forEach(b => { b.checked = e.target.checked; });
+  boxes().forEach(b => { b.checked = e.target.checked; b.disabled = e.target.checked; });
+  document.getElementById('allfield').value = e.target.checked ? '1' : '0';
 });
 {% if state.running %}(function poll() {
   fetch('/cleanup/state').then(r => r.json()).then(s => {

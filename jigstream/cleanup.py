@@ -38,7 +38,7 @@ DAYS = 180  # the first scan's reach; ⋯ scans the whole mailbox
 MAX_PER_FOLDER = 20000  # newest mailing-list emails read per folder in one scan
 HEADERS = ("(UID FLAGS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM TO SUBJECT DATE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST"
            " X-ORIGINAL-TO X-FORWARDED-FOR X-FORWARDED-TO)])")
-MAX_BODIES = 3000  # forwarded emails downloaded per folder in one scan to find the unsubscribe link in them
+MAX_BODIES = 20000  # forwarded emails downloaded per folder in one scan to find the unsubscribe link in them
 # Inboxes that forward here (Outlook rules) and Apple's relays: their mail has the store's footer, not its headers.
 FORWARDERS = {"outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com",
               "privaterelay.appleid.com"}
@@ -799,7 +799,12 @@ def _blueprint():
 
     @bp.post("/cleanup/act")
     def act():
-        picked = [s for s in request.form.getlist("sender") if s][:500]
+        if request.form.get("all") == "1":  # "All" ticked: every sender in that view, however many
+            show = request.form.get("show", "todo")
+            picked = [r["sender"] for r in senders(con(), show if show in ("todo", "done", "all") else "todo")
+                      if r["status"] != "kept"]
+        else:
+            picked = list(dict.fromkeys(s for s in request.form.getlist("sender") if s))
         do = request.form.get("do", "both")
         if picked:
             _start(run_act, current_app.config["DB_PATH"], Config.from_env(), picked, do in ("both", "unsub"),

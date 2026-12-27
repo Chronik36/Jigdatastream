@@ -212,3 +212,18 @@ def test_footer_links_and_done_pages():
     assert cleanup.sender_of("X <info-us_at_mail_shop_com_x1y2z3@privaterelay.appleid.com>")[0] == "info-us@mail.shop.com"
     assert cleanup.domain("news_at_em_bigstore-example_com_ab12cd@icloud.com") == "bigstore-example.com"
     assert not cleanup.visit("https://127.0.0.1/u")[0]
+
+
+def test_all_ticked_takes_every_sender(tmp_path, monkeypatch):
+    app, con, config, box, imaps = setup_world(tmp_path, monkeypatch)
+    monkeypatch.setenv("GMAIL_ACCOUNTS", "me@example.com:app-pass")
+    cleanup.scan_inbox(con, config, "me@example.com", "app-pass", 180)
+    for i in range(700):  # more than any old cap
+        con.execute("INSERT INTO cleanup_senders (sender, name) VALUES (?, ?)", (f"list{i}@example.org", f"List {i}"))
+        con.execute("INSERT INTO cleanup_mail (account, folder, uid, message_id, sender, subject, date) VALUES"
+                    " ('me@example.com', 'A', ?, ?, ?, 'Deals', '2026-10-01')", (1000 + i, f"<l{i}@x>", f"list{i}@example.org"))
+    con.commit()
+    got = []
+    monkeypatch.setattr(cleanup, "_start", lambda fn, db_path, config, picked, *a: got.append(picked) or True)
+    app.test_client().post("/cleanup/act", data={"all": "1", "show": "todo", "do": "unsub"})
+    assert len(got[0]) == 703
