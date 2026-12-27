@@ -452,3 +452,15 @@ def test_phone_link_is_left_alone_without_internet(tmp_path, monkeypatch):
     tunnel._gen[0] += 1
     tunnel._watch(8765, tunnel._gen[0])
     assert started == [8765]
+
+
+def test_slow_pages_name_themselves_in_the_logs(app, monkeypatch, caplog):
+    monkeypatch.setattr(appmod, "SLOW_PAGE_SECONDS", 0)
+    c = phone(app)
+    pair(c)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="jigstream.app"):
+        c.get("/orders")
+        c.get("/m/api/changes")
+    slow = [r.getMessage() for r in caplog.records if r.getMessage().startswith("slow page")]
+    assert len(slow) == 1 and "GET /orders" in slow[0] and "(phone)" in slow[0]

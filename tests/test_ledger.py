@@ -189,3 +189,54 @@ def test_refunds_come_off_and_botting_cards_count(con, tmp_path, monkeypatch):
     eid = con.execute("SELECT id FROM expenses WHERE vendor = 'Kodai'").fetchone()[0]
     client.post(f"/expenses/{eid}/refunded")
     assert con.execute("SELECT refunded FROM expenses WHERE id = ?", (eid,)).fetchone()[0] == 75
+
+
+def _close_matches_every_pair(c):
+    """The old way, every charge against every receipt and order, to check the date-window lookup against."""
+    from jigstream import financials
+    claimed = {(r[0], r[1]) for r in c.execute(
+        "SELECT match_kind, match_id FROM bank_transactions WHERE match_kind IS NOT NULL")} | financials.claims(c)
+    targets = [("expense", dict(r)) for r in c.execute(
+        "SELECT id, vendor AS name, description AS ref, date AS day, amount, category FROM expenses"
+        " WHERE amount > 0 AND date IS NOT NULL")]
+    targets += [("order", dict(r)) for r in c.execute(
+        "SELECT id, retailer AS name, order_number AS ref, COALESCE(order_date, substr(last_email_date, 1, 10)) AS day,"
+        " total AS amount FROM tracked_orders WHERE total > 0"
+        " AND COALESCE(shipping_status, '') NOT IN ('cancelled', 'not_an_order')")]
+    targets = [(k, t) for k, t in targets if (k, t["id"]) not in claimed and bank._day(t["day"])]
+    found = []
+    for tx in c.execute("SELECT * FROM bank_transactions WHERE match_kind IS NULL AND amount > 0 AND pending = 0"):
+        when = bank._day(tx["date"])
+        for kind, t in targets:
+            days = (when - bank._day(t["day"])).days
+            if (-bank.DAYS_BEFORE <= days <= bank.DAYS_AFTER and ledger.is_close(tx["amount"], t["amount"])
+                    and bank.names_agree(tx["description"], t["name"])):
+                found.append((abs(days), abs(tx["amount"] - t["amount"]), tx["id"], kind, t))
+    out, used = {}, set()
+    for _, _, tx_id, kind, t in sorted(found, key=lambda f: f[:2]):
+        if tx_id not in out and (kind, t["id"]) not in used:
+            out[tx_id] = (kind, t)
+            used.add((kind, t["id"]))
+    return out
+
+
+def test_close_matches_only_look_near_each_charges_date_and_pick_the_same(tmp_path):
+    import random
+    rnd = random.Random(7)
+    c = ledger.ensure(db.connect(str(tmp_path / "many.db")))
+    c.execute("INSERT INTO bank_accounts (name) VALUES ('Card')")
+    stores = ["Nike", "Target", "Walmart", "Kodai", "Whop"]
+    for i in range(400):
+        day = date(2026, rnd.randint(1, 3), rnd.randint(1, 28)).isoformat()
+        store = rnd.choice(stores)
+        if i % 2:
+            expense(c, f"x{i}", store, rnd.choice([40, 45, 50]), day)
+        else:
+            c.execute("INSERT INTO tracked_orders (merge_key, retailer, order_number, order_date, total, shipping_status)"
+                      " VALUES (?,?,?,?,?, 'shipped')", (f"o{i}", store, str(i), day, rnd.choice([40, 45, 50])))
+        c.execute("INSERT INTO bank_transactions (uid, account_id, date, description, amount) VALUES (?, 1, ?, ?, ?)",
+                  (f"t{i}", date(2026, rnd.randint(1, 3), rnd.randint(1, 28)).isoformat(), store.upper() + " 123",
+                   rnd.choice([41.5, 46.38, 52, 45])))
+    got = ledger.close_matches(c)
+    assert got and {k: (kind, t["id"]) for k, (kind, t) in got.items()} == \
+        {k: (kind, t["id"]) for k, (kind, t) in _close_matches_every_pair(c).items()}
