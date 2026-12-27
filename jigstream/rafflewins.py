@@ -27,7 +27,7 @@ from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import unquote, urljoin
 
-from . import db
+from . import db, tracknum
 from .mail import ADDRESS, _close, _parts, _quote, connect, folders, generic_search, html_to_text, is_gmail, original_recipients
 
 logger = logging.getLogger("jigstream.rafflewins")
@@ -362,6 +362,37 @@ def status(row, now=None):
     return "due" if datetime.fromisoformat(row["deadline"]) > now else "missed"
 
 
+# How far a bought win's order has got, in the words its Bought badge shows.
+STAGES = {"ordered": "Ordered", "processing": "Ordered", "unknown": "Ordered", "shipped": "In transit",
+          "in_transit": "In transit", "out_for_delivery": "Out for delivery", "delivered": "Delivered",
+          "exception": "Delivery problem"}
+
+
+def stage(win):
+    """"Ordered" / "In transit" / "Out for delivery" / "Delivered" for a bought win with an order, else ""."""
+    if not win.get("order_id"):
+        return ""
+    return STAGES.get(win.get("order_status") or "unknown", "")
+
+
+def _shipping(con, ids):
+    """{order id: its status and tracking} for the orders wins are linked to, in one read."""
+    if not ids:
+        return {}
+    ids = list(ids)
+    out = {}
+    try:
+        con.execute("SELECT tracking_number FROM tracked_orders LIMIT 0")
+    except Exception:
+        return out
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for o in con.execute("SELECT id, shipping_status, tracking_number, tracking_url, carrier, estimated_delivery"
+                             f" FROM tracked_orders WHERE id IN ({','.join('?' * len(part))})", part).fetchall():
+            out[o["id"]] = dict(o)
+    return out
+
+
 def rows(con, show="all", now=None):
     """Saved wins sorted by account, then product type, then deadline, each with its status."""
     ensure(con)
@@ -369,10 +400,20 @@ def rows(con, show="all", now=None):
     index = others._index(con)
     not_mine = others.marks(con, "win")  # wins you marked someone else's (others.py) carry a "Not mine" tag
     out = []
-    for r in con.execute("SELECT * FROM raffle_wins ORDER BY account COLLATE NOCASE, type COLLATE NOCASE,"
-                         " deadline, received").fetchall():
+    found = con.execute("SELECT * FROM raffle_wins ORDER BY account COLLATE NOCASE, type COLLATE NOCASE,"
+                        " deadline, received").fetchall()
+    shipping = _shipping(con, {r["order_id"] for r in found if r["order_id"]})
+    for r in found:
         d = dict(r)
+        o = shipping.get(d["order_id"])
+        if o:  # the order as it is now, not as it was when the win was matched to it
+            d["order_status"] = o["shipping_status"] or d["order_status"]
         d["status"] = status(d, now)
+        d["stage"] = stage(d) if d["status"] == "bought" else ""
+        d["tracking_number"] = (o or {}).get("tracking_number") or ""
+        d["carrier"] = (o or {}).get("carrier") or ""
+        d["eta"] = (o or {}).get("estimated_delivery") or ""
+        d["track"] = tracknum.link(o) if o else None
         d["for_other"] = not_mine.get(d["id"]) or (others.who_by_rule(index, email=d["account"]) if index else None)
         if show == "all" or d["status"] == show or (show == "tobuy" and d["status"] in ("due", "open")) \
                 or (show == "others" and d["for_other"]):
@@ -436,7 +477,7 @@ def grouped(wins, by="product"):
 # What a win's card opens to (everything that isn't product, date and status).
 SHEET_FIELDS = ("id", "product", "product_full", "type", "account", "first_name", "received", "deadline", "deadline_text",
                 "status", "bought", "order_id", "order_number", "order_status", "checkout_id", "checkout_bot", "tcin",
-                "inbox", "for_other")
+                "inbox", "for_other", "stage", "tracking_number", "carrier", "eta", "track")
 
 
 def short_title(title):
@@ -453,6 +494,10 @@ def summary(wins):
         due = sorted(w["deadline"] for w in tobuy if w["deadline"])
         return "tobuy", (due[0] if due else ""), f"{len(tobuy)} to buy" + (f" · {bought} bought" if bought else "")
     if all(w["status"] == "bought" for w in wins):
+        stages = {w.get("stage") or "" for w in wins}
+        if len(stages) == 1 and "" not in stages:  # every order at the same step: say it ("All 3 delivered")
+            st = stages.pop()
+            return "bought", "", st if len(wins) == 1 else f"All {len(wins)} {st.lower()}"
         return "bought", "", "Bought" if len(wins) == 1 else f"All {len(wins)} bought"
     return "missed", "", f"{bought} bought · {len(wins) - bought} missed" if bought else "Missed"
 

@@ -4,7 +4,6 @@ import os
 import threading
 import time
 from pathlib import Path
-from urllib.parse import quote
 
 from flask import Flask, Response, flash, jsonify, redirect, render_template, request, url_for
 
@@ -23,6 +22,7 @@ from . import search
 from . import fresh
 from .mail import check_login, readable
 from .orderstore import Store
+from .tracknum import ANY_CARRIER_URL, TRACK_URLS  # noqa: F401  (the tracking pages, kept importable from here)
 from .sync import find_sales, quick_check as quick_check_inboxes, run_sync, summary
 
 logger = logging.getLogger("jigstream.app")
@@ -38,17 +38,6 @@ STATUS_LABELS = {"shipped": "In transit", "in_transit": "In transit", "out_for_d
                  "mine": "My order"}
 # Whose order it is (others.py): in every status picker, under the statuses. Not a shipping status.
 WHOSE = ("not_mine", "mine")
-# Any carrier, when the email didn't say which: a free page that detects the carrier from the number.
-ANY_CARRIER_URL = "https://parcelsapp.com/en/tracking/{}"
-
-TRACK_URLS = {
-    "UPS": "https://www.ups.com/track?tracknum={}",
-    "USPS": "https://tools.usps.com/go/TrackConfirmAction?tLabels={}",
-    "FedEx": "https://www.fedex.com/fedextrack/?trknbr={}",
-    "DHL": "https://www.dhl.com/us-en/home/tracking/tracking-express.html?tracking-id={}",
-    "OnTrac": "https://www.ontrac.com/tracking/?number={}",
-}
-
 
 class StopSync(Exception):
     """Someone pressed Stop sync (or an update is installing): skip the steps after reading emails."""
@@ -255,18 +244,8 @@ def create_app(db_path=None):
 
     @app.template_filter("track_url")
     def track_url(order):
-        # Prefer the carrier link from the email itself, else build the carrier's public page.
-        if order.get("tracking_url"):
-            return order["tracking_url"]
-        number = (order["tracking_number"] or "").strip()
-        if not number:
-            return None
-        given = (order["carrier"] or "").lower()
-        carrier = next((c for c in TRACK_URLS if c.lower() in given), None) or carrier_for(number)
-        if carrier in TRACK_URLS:
-            return TRACK_URLS[carrier].format(quote(number))
         from . import tracknum
-        return tracknum.url_for(number) or ANY_CARRIER_URL.format(quote(number))
+        return tracknum.link(order)
 
     @app.template_filter("cancel_why")
     def cancel_why(order):

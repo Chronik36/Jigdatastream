@@ -213,3 +213,32 @@ def url_for(number):
         if m and _valid(fmt, m) and fmt["url"]:
             return fmt["url"].replace("%s", number)
     return None
+
+
+# Any carrier, when the email didn't say which: a free page that detects the carrier from the number.
+ANY_CARRIER_URL = "https://parcelsapp.com/en/tracking/{}"
+
+TRACK_URLS = {
+    "UPS": "https://www.ups.com/track?tracknum={}",
+    "USPS": "https://tools.usps.com/go/TrackConfirmAction?tLabels={}",
+    "FedEx": "https://www.fedex.com/fedextrack/?trknbr={}",
+    "DHL": "https://www.dhl.com/us-en/home/tracking/tracking-express.html?tracking-id={}",
+    "OnTrac": "https://www.ontrac.com/tracking/?number={}",
+}
+
+
+def link(order):
+    """An order's tracking page: the carrier link from the email itself, else the carrier's public page, else None."""
+    from urllib.parse import quote
+
+    from .extract import carrier_for
+    if order.get("tracking_url"):
+        return order["tracking_url"]
+    number = (order.get("tracking_number") or "").strip()
+    if not number:
+        return None
+    given = (order.get("carrier") or "").lower()
+    carrier = next((c for c in TRACK_URLS if c.lower() in given), None) or carrier_for(number)
+    if carrier in TRACK_URLS:
+        return TRACK_URLS[carrier].format(quote(number))
+    return url_for(number) or ANY_CARRIER_URL.format(quote(number))
