@@ -484,3 +484,35 @@ def test_card_with_wins_to_buy_still_counts_the_bought_ones():
     ws = [{"status": "due", "deadline": "2031-12-05T16:00:00+00:00"}, {"status": "bought", "deadline": "2025-12-05"},
           {"status": "bought", "deadline": "2025-12-05"}, {"status": "missed", "deadline": "2025-12-05"}]
     assert rafflewins.summary(ws)[0::2] == ("tobuy", "1 to buy · 2 bought")
+
+
+def test_bought_win_shows_how_far_its_order_got_and_links_the_carrier(tmp_path, monkeypatch):
+    con = db.connect(str(tmp_path / "t.db"))
+    full = "Pokémon Trading Card Game: Unova Made Up Poster Collection"
+    _order(con, "fake.alias01@icloud.com", "9000000001", "2025-12-04", full)
+    rafflewins.save(con, [rafflewins.parse_win(win_email(href="https://example.com/x"))])
+    rafflewins.match_orders(con)
+    w = rafflewins.rows(con)[0]
+    assert w["stage"] == "Ordered" and w["track"] is None
+    # the order ships later: the win follows the order as it is now, without another match
+    con.execute("UPDATE tracked_orders SET shipping_status='in_transit', tracking_number='1Z999AA10123456784', carrier='UPS'")
+    w = rafflewins.rows(con)[0]
+    assert w["stage"] == "In transit" and w["track"] == "https://www.ups.com/track?tracknum=1Z999AA10123456784"
+    assert rafflewins.summary([w])[2] == "In transit"
+    monkeypatch.chdir(tmp_path)
+    c = create_app(str(tmp_path / "t.db")).test_client()
+    page = c.get("/raffles?by=date").get_data(as_text=True)
+    assert 'data-track="https://www.ups.com/track?tracknum=1Z999AA10123456784"' in page and "In transit ↗" in page
+    got = c.get(f"/raffles/{w['id']}/info").get_json()
+    assert got["stage"] == "In transit" and got["tracking_number"] == "1Z999AA10123456784" and got["track"].startswith("https://www.ups.com/")
+    con.execute("UPDATE tracked_orders SET shipping_status='delivered'")
+    w2 = dict(rafflewins.rows(con)[0])
+    assert w2["stage"] == "Delivered" and rafflewins.summary([w2, dict(w2)])[2] == "All 2 delivered"
+
+
+def test_bought_by_hand_without_an_order_just_says_bought(tmp_path):
+    con = db.connect(str(tmp_path / "t.db"))
+    rafflewins.save(con, [rafflewins.parse_win(win_email(href="https://example.com/x"))])
+    rafflewins.set_bought(con, rafflewins.rows(con)[0]["id"])
+    w = rafflewins.rows(con)[0]
+    assert w["status"] == "bought" and w["stage"] == "" and w["track"] is None and rafflewins.summary([w])[2] == "Bought"

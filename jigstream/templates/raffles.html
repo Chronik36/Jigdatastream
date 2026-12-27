@@ -21,6 +21,8 @@
 .d.timer{font-weight:700;color:var(--accent)}.d.soon{color:var(--orange,#f59e0b)}.d.urgent{color:var(--red,#ef4444)}
 .s{font-size:11px;padding:2px 9px;border-radius:999px;white-space:nowrap;border:1px solid currentColor}
 .s.tobuy,.s.due,.s.open{color:var(--orange,#f59e0b)}.s.bought{color:var(--green)}.s.missed{color:var(--muted)}
+.s.st-ordered{color:var(--accent)}.s.st-in-transit,.s.st-out-for-delivery{color:var(--orange,#f59e0b)}.s.st-delivery-problem{color:var(--red,#ef4444)}
+.s.go{cursor:pointer}.s.go:hover{background:var(--accent-soft)}
 .rc.bought .t,.rc.missed .t{opacity:.7}
 dialog.rs{width:min(520px,94vw);padding:0}.rs .hd{padding:16px 18px 10px;border-bottom:1px solid var(--line)}
 .rs .hd h3{margin:0 0 6px;font-size:16px;font-weight:600;color:var(--text);text-transform:none;letter-spacing:-.01em;display:block}.rs .bd{padding:12px 18px;display:grid;gap:8px;font-size:13px}
@@ -64,7 +66,10 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
   {%- elif w.status == 'missed' %}<span class="d" data-public>Ended {{ w.deadline[5:10]|replace('-', '/') if w.deadline else '' }}</span>
   {%- else %}<span class="d" data-public>Won {{ w.received[5:10]|replace('-', '/') if w.received else '' }}</span>{% endif %}
 {%- endmacro %}
-{% macro status(w) -%}<span class="s {{w.status}}">{{ {'due': 'To buy', 'open': 'To buy', 'bought': 'Bought', 'missed': 'Missed'}[w.status] }}</span>{%- endmacro %}
+{# a bought win with an order says how far it got; with tracking, tapping the badge opens the carrier's page #}
+{% macro status(w) -%}<span class="s {{w.status}}{% if w.stage %} st-{{ w.stage|lower|replace(' ', '-') }}{% endif %}{% if w.track %} go{% endif %}"
+  {%- if w.track %} data-track="{{w.track}}" title="Open the carrier's tracking page"{% endif %} data-public>
+  {{- w.stage or {'due': 'To buy', 'open': 'To buy', 'bought': 'Bought', 'missed': 'Missed'}[w.status] }}{% if w.track %} ↗{% endif %}</span>{%- endmacro %}
 
 {% if by == 'product' %}<div class="rl">
 {% for head, kind, subs in groups %}{% set ws = subs[0][1] %}{% set st, soon, words = summary(ws) %}
@@ -92,6 +97,7 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
       <dt>Won</dt><dd id="rs-won" data-public></dd>
       <dt>Deadline</dt><dd id="rs-deadline" data-public></dd>
       <dt>Order</dt><dd id="rs-order" data-public></dd>
+      <dt>Shipping</dt><dd id="rs-ship" data-public></dd>
       <dt>Found in</dt><dd id="rs-from"></dd>
       <dt>For</dt><dd id="rs-for"></dd>
     </dl>
@@ -103,6 +109,7 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
     </details>
   </div>
   <div class="ft">
+    <a class="button" id="rs-track" target="_blank" rel="noopener">Track package ↗</a>
     <a class="button ghost" id="rs-target" target="_blank" rel="noopener">Open on Target</a>
     <button type="button" class="ghost" id="rs-bought"></button>
     <button type="button" class="ghost" id="rs-mine" title="Won on your account for someone else: its order leaves your numbers"></button>
@@ -148,9 +155,21 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
     var o = document.getElementById("rs-order"); o.textContent = "";
     if (w.order_id) {
       var a = document.createElement("a"); a.href = "/orders?q=" + encodeURIComponent(w.order_number || "") + "&day=all";
-      a.textContent = "Order " + (w.order_number || "found") + (w.order_status ? " · " + w.order_status.replace(/_/g, " ") : "");
+      a.textContent = "Order " + (w.order_number || "found");
       o.appendChild(a);
     } else o.textContent = w.checkout_id ? "Checked out" + (w.checkout_bot ? " (" + w.checkout_bot + ")" : "") + ", order email not in yet" : "No order yet";
+    var sh = document.getElementById("rs-ship"); sh.textContent = "";
+    if (w.order_id) {
+      sh.textContent = (w.stage || (w.order_status || "").replace(/_/g, " ") || "Ordered") + (w.eta && w.stage !== "Delivered" ? " · arrives " + w.eta : "");
+      if (w.tracking_number) {
+        var tl = document.createElement(w.track ? "a" : "span");
+        if (w.track) { tl.href = w.track; tl.target = "_blank"; tl.rel = "noopener"; tl.title = "Open the carrier's tracking page"; }
+        tl.textContent = (w.carrier ? w.carrier + " " : "") + w.tracking_number + (w.track ? " ↗" : "");
+        sh.appendChild(document.createElement("br")); sh.appendChild(tl);
+      } else sh.appendChild(document.createTextNode(" · no tracking yet"));
+    } else sh.textContent = "—";
+    var tk = document.getElementById("rs-track");
+    tk.href = w.track || ""; tk.style.display = w.track ? "" : "none";
     set("rs-from", w.inbox);
     set("rs-for", w.for_other ? "Someone else (not in your numbers)" : "You");
     document.getElementById("rs-mine").textContent = w.for_other ? "It's mine" : "Not my win";
@@ -183,6 +202,14 @@ textarea.tsv{position:absolute;left:-9999px;width:1px;height:1px}
       box.appendChild(none);
     });
   }
+  // The status badge of a shipped win opens the carrier's page instead of the win (a link can't sit inside the card's button).
+  document.querySelectorAll("[data-track]").forEach(function(el){
+    el.onclick = function(e){
+      e.stopPropagation(); e.preventDefault();
+      var a = document.createElement("a"); a.href = el.dataset.track; a.target = "_blank"; a.rel = "noopener";
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+  });
   document.querySelectorAll("[data-win]").forEach(function(el){ el.onclick = function(){ info(el.dataset.win).then(open); }; });
   var asked = new URLSearchParams(location.search).get("win");  // a win picked in Search opens straight away
   if (asked) info(asked).then(open).catch(function(){});
