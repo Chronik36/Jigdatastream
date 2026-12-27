@@ -2,11 +2,14 @@
 are merged into a single order row."""
 
 import json
+import logging
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from .extract import PROGRESS, STATUSES, status_advances
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mail_accounts (
@@ -64,6 +67,7 @@ MIGRATIONS = [("tracked_orders", "status_manual", "INTEGER DEFAULT 0"),
               ("tracked_orders", "carrier_status", "TEXT"), ("tracked_orders", "carrier_checked_at", "TEXT"),
               ("expenses", "amount_checked", "INTEGER DEFAULT 0"),
               ("tracked_orders", "shipping_name", "TEXT"), ("tracked_orders", "recipient_email", "TEXT"),
+              ("tracked_orders", "recipient_checked", "INTEGER DEFAULT 0"),
               ("tracked_orders", "profile_name", "TEXT"), ("tracked_orders", "profile_match", "TEXT"),
               ("tracked_orders", "profile_candidates", "TEXT"), ("tracked_orders", "profile_manual", "INTEGER DEFAULT 0"),
               ("expenses", "refunded", "REAL"),
@@ -143,6 +147,54 @@ def _setup(con):
     _reread_cancels(con)
     _forget_own_mail(con)
     _earliest_order_dates(con)
+
+
+def repair_recipients(con, config, limit=2000):
+    """Orders read before To came ahead of X-Forwarded-For got your own forwarding Gmail as the address the store
+    sent them to (Hide My Email mail that one Gmail forwards on to another), so raffle wins, "Not my order" by
+    account email and cancels by address couldn't find them. Re-reads the recipient headers of one email per
+    such order (read-only, headers only) and keeps the store account's address. Each order is checked once.
+    Returns how many changed."""
+    from .mail import recipients_by_message_id
+    mine = {a.lower() for a, _ in config.accounts}
+    if not mine:
+        return 0
+    marks = ",".join("?" * len(mine))
+    todo = con.execute(f"SELECT id, account, message_ids FROM tracked_orders WHERE COALESCE(recipient_checked, 0) = 0"
+                       f" AND lower(COALESCE(recipient_email, '')) IN ({marks}) LIMIT ?", (*mine, limit)).fetchall()
+    by_inbox = {}
+    for row in todo:
+        try:
+            ids = json.loads(row["message_ids"] or "[]")
+        except ValueError:
+            ids = []
+        if ids:
+            by_inbox.setdefault((row["account"] or "").lower(), []).append((row["id"], ids[0]))
+        else:
+            con.execute("UPDATE tracked_orders SET recipient_checked = 1 WHERE id = ?", (row["id"],))
+    changed = 0
+    for address, password in config.accounts:
+        orders = by_inbox.get(address.lower())
+        if not orders:
+            continue
+        order_of = {mid: oid for oid, mid in orders}
+        try:
+            for mid, found in recipients_by_message_id(config, address, password, list(order_of)):
+                if found is None:
+                    continue  # not in this inbox any more: try again next time
+                better = next((a for a in found.split(", ") if a and a not in mine), None)
+                if better:
+                    con.execute("UPDATE tracked_orders SET recipient_email = ?, recipient_checked = 1 WHERE id = ?",
+                                (better, order_of[mid]))
+                    changed += 1
+                else:
+                    con.execute("UPDATE tracked_orders SET recipient_checked = 1 WHERE id = ?", (order_of[mid],))
+        except Exception as e:  # a sign-in problem leaves the rest for next time
+            logger.warning("re-reading order recipients in %s stopped: %s", address, e)
+        con.commit()
+    if changed:
+        logger.info("order recipients: %d order(s) now show the store account they were sent to", changed)
+    return changed
 
 
 def _earliest_order_dates(con):

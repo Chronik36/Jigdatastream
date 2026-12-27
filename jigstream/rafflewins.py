@@ -997,6 +997,10 @@ def _run(db_path, config, days):
         new = save(con, wins)
         fold_win_checks(con)
         state.update(done=f"Found {len(wins)} win(s), {new} new. Matching orders…", problems=problems)
+        state.update(inbox="who each order was sent to")
+        from .orderstore import Store, repair_recipients
+        Store(con)
+        repair_recipients(con, config)
         match_orders(con)
         state.update(inbox="the full product titles")
         fill_titles(con)
