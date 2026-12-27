@@ -447,12 +447,13 @@ def short_title(title):
 def summary(wins):
     """(status, soonest deadline, words) for a product card: to buy wins first, then all bought, then missed."""
     tobuy = [w for w in wins if w["status"] in ("due", "open")]
+    bought = sum(1 for w in wins if w["status"] == "bought")
     if tobuy:
+        # an earlier drawing of the same product can be bought already: say so, or those wins look lost
         due = sorted(w["deadline"] for w in tobuy if w["deadline"])
-        return "tobuy", (due[0] if due else ""), f"{len(tobuy)} to buy"
+        return "tobuy", (due[0] if due else ""), f"{len(tobuy)} to buy" + (f" · {bought} bought" if bought else "")
     if all(w["status"] == "bought" for w in wins):
         return "bought", "", "Bought" if len(wins) == 1 else f"All {len(wins)} bought"
-    bought = sum(1 for w in wins if w["status"] == "bought")
     return "missed", "", f"{bought} bought · {len(wins) - bought} missed" if bought else "Missed"
 
 
@@ -1043,10 +1044,9 @@ def _blueprint():
         counts["tobuy"] = counts["due"] + counts["open"]
         counts["others"] = sum(1 for w in everything if w["for_other"])
         soonest = min((w["deadline"] for w in everything if w["status"] == "due"), default="")
-        info = {w["id"]: {k: w.get(k) for k in SHEET_FIELDS} for w in wins}
         return render_template("raffles.html", groups=groups, by=by, show=show, counts=counts, total=len(everything),
                                accounts=len({w["account"] for w in everything}), soonest=soonest, state=state,
-                               tsv=export(wins, "\t"), inboxes=len(Config.from_env().accounts), info=info,
+                               inboxes=len(Config.from_env().accounts),
                                summary=summary, short=short_title, now=datetime.now(timezone.utc))
 
     @bp.post("/raffles/scan")
@@ -1099,6 +1099,16 @@ def _blueprint():
     def set_order(win_id):
         link_order(con(), win_id, request.form.get("order_id", type=int))
         return jsonify(ok=True) if request.headers.get("X-Requested-With") else redirect(request.referrer or "/raffles")
+
+    @bp.get("/raffles/<int:win_id>/info")
+    def win_info(win_id):
+        w = next((w for w in rows(con()) if w["id"] == win_id), None)
+        return (jsonify({k: w.get(k) for k in SHEET_FIELDS}), 200) if w else (jsonify(error="not found"), 404)
+
+    @bp.get("/raffles/export.tsv")
+    def export_tsv():
+        return Response(export(rows(con(), request.args.get("show", "all")), "\t"), mimetype="text/plain",
+                        headers={"Cache-Control": "no-store"})
 
     @bp.get("/raffles/export.csv")
     def export_csv():

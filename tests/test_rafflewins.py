@@ -90,8 +90,12 @@ def test_page_lists_wins(tmp_path, monkeypatch):
     c = app.test_client()
     page = c.get("/raffles")
     assert page.status_code == 200 and b"fake.alias01@icloud.com" in page.data and b"To buy" in page.data
-    assert b'data-win="' in page.data and b'id="rw-info"' in page.data
+    assert b'data-win="' in page.data and b'id="rw-info"' not in page.data  # details load on tap
     wid = rafflewins.rows(con)[0]["id"]
+    got = c.get(f"/raffles/{wid}/info").get_json()
+    assert got["account"] == "fake.alias01@icloud.com" and got["status"]
+    assert c.get("/raffles/999999/info").status_code == 404
+    assert b"fake.alias01@icloud.com\t" in c.get("/raffles/export.tsv").data or b"fake.alias01@icloud.com" in c.get("/raffles/export.tsv").data
     assert c.post(f"/raffles/{wid}/bought", data={"bought": "1"}).status_code in (302, 303)
     assert rafflewins.rows(con)[0]["bought"] == 1
     csv = c.get("/raffles/export.csv")
@@ -474,3 +478,9 @@ def test_orders_sent_to_a_forwarding_inbox_get_the_store_account_back(tmp_path, 
     asked.clear()
     orderstore.repair_recipients(con, config)  # each order is checked once
     assert asked == []
+
+
+def test_card_with_wins_to_buy_still_counts_the_bought_ones():
+    ws = [{"status": "due", "deadline": "2031-12-05T16:00:00+00:00"}, {"status": "bought", "deadline": "2025-12-05"},
+          {"status": "bought", "deadline": "2025-12-05"}, {"status": "missed", "deadline": "2025-12-05"}]
+    assert rafflewins.summary(ws)[0::2] == ("tobuy", "1 to buy · 2 bought")
