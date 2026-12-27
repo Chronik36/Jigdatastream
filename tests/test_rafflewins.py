@@ -516,3 +516,38 @@ def test_bought_by_hand_without_an_order_just_says_bought(tmp_path):
     rafflewins.set_bought(con, rafflewins.rows(con)[0]["id"])
     w = rafflewins.rows(con)[0]
     assert w["status"] == "bought" and w["stage"] == "" and w["track"] is None and rafflewins.summary([w])[2] == "Bought"
+
+
+def test_bought_wins_grouped_by_base_address(tmp_path, monkeypatch):
+    from jigstream import bases
+    con = db.connect(str(tmp_path / "t.db"))
+    full = "Pokémon Trading Card Game: Unova Made Up Poster Collection"
+    _order(con, "fake.alias01@icloud.com", "9000000001", "2025-12-04", full)
+    _order(con, "fake.alias02@icloud.com", "9000000002", "2025-12-04", full)
+    _order(con, "fake.alias03@icloud.com", "9000000003", "2025-11-01", "Made Up Older Thing")  # older order, same account
+    con.execute("UPDATE tracked_orders SET shipping_address = '123 Main St Apt 4, Austin, TX 78701' WHERE order_number = '9000000001'")
+    con.execute("UPDATE tracked_orders SET shipping_address = '9 Oak Ave, Dallas, TX 75201' WHERE order_number = '9000000002'")
+    con.execute("UPDATE tracked_orders SET shipping_address = 'QZ 123 Main Street, Austin, TX 78701' WHERE order_number = '9000000003'")
+    assert bases.save(con, {"name": "Home", "line1": "123 Main St", "city": "Austin", "state": "TX", "zip": "78701"}) == ""
+    rafflewins.save(con, [rafflewins.parse_win(win_email(to=f"fake.alias0{i}@icloud.com", mid=f"<win{i}@example.com>", href="https://example.com/x"))
+                          for i in (1, 2, 3)])
+    rafflewins.match_orders(con)
+    w3 = next(w for w in rafflewins.rows(con) if w["account"] == "fake.alias03@icloud.com")
+    rafflewins.set_bought(con, w3["id"])  # ticked by hand: its account's other order says where it goes
+    wins = rafflewins.rows(con, show="bought")
+    assert len(wins) == 3
+    groups = rafflewins.by_base(con, wins)
+    assert [g[0] for g in groups] == ["Home", "Not matched to a base"]
+    home = {w["account"] for _, ws in groups[0][2] for w in ws}
+    assert home == {"fake.alias01@icloud.com", "fake.alias03@icloud.com"}
+    monkeypatch.chdir(tmp_path)
+    page = create_app(str(tmp_path / "t.db")).test_client().get("/raffles?show=bought&by=base").get_data(as_text=True)
+    assert "Home · 2 wins" in page and "Not matched to a base · 1 win" in page and "By base address" in page
+
+
+def test_by_base_without_bases_points_to_the_bases_page(tmp_path, monkeypatch):
+    con = db.connect(str(tmp_path / "t.db"))
+    rafflewins.save(con, [rafflewins.parse_win(win_email(href="https://example.com/x"))])
+    monkeypatch.chdir(tmp_path)
+    page = create_app(str(tmp_path / "t.db")).test_client().get("/raffles?by=base").get_data(as_text=True)
+    assert 'href="/bases"' in page and "Not matched to a base" in page
